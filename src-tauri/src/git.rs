@@ -572,6 +572,62 @@ pub struct CommitInfo {
     pub relative_date: String,
     pub subject: String,
     pub refs: String,
+    pub unpushed: bool,
+}
+
+fn get_unpushed_shas(repo_root: &Path, branch: &str, limit: u32) -> HashSet<String> {
+    let clean_branch = branch.trim();
+    let rev_limit = (limit.clamp(1, 200) * 2).to_string();
+
+    let (target_ref, upstream_spec) = if clean_branch.is_empty() {
+        ("HEAD".to_string(), "@{u}".to_string())
+    } else {
+        let local_ref = format!("refs/heads/{clean_branch}");
+        let is_local = run_git(
+            &["show-ref", "--verify", "--quiet", &local_ref],
+            repo_root,
+            &GitRunOptions::default(),
+        )
+        .is_ok();
+        if !is_local {
+            return HashSet::new();
+        }
+        (clean_branch.to_string(), format!("{clean_branch}@{{u}}"))
+    };
+
+    let upstream = run_git(
+        &["rev-parse", "--symbolic-full-name", &upstream_spec],
+        repo_root,
+        &GitRunOptions::default(),
+    )
+    .ok()
+    .map(|(out, _)| out.trim().to_string())
+    .filter(|s| !s.is_empty());
+
+    let output = if let Some(up) = upstream {
+        let range = format!("{up}..{target_ref}");
+        run_git(
+            &["rev-list", "-n", &rev_limit, &range],
+            repo_root,
+            &GitRunOptions::default(),
+        )
+    } else {
+        run_git(
+            &["rev-list", "-n", &rev_limit, &target_ref, "--not", "--remotes"],
+            repo_root,
+            &GitRunOptions::default(),
+        )
+    };
+
+    match output {
+        Ok((stdout, _)) => stdout
+            .lines()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .map(|l| l.to_string())
+            .collect(),
+        Err(_) => HashSet::new(),
+    }
 }
 
 pub fn get_commits(repo_root: &Path, branch: &str, limit: u32) -> Result<Vec<CommitInfo>, String> {
@@ -588,20 +644,29 @@ pub fn get_commits(repo_root: &Path, branch: &str, limit: u32) -> Result<Vec<Com
 
     match run_git(&args, repo_root, &GitRunOptions::default()) {
         Ok((stdout, _)) => {
+            let unpushed_shas = if stdout.trim().is_empty() {
+                HashSet::new()
+            } else {
+                get_unpushed_shas(repo_root, clean_branch, limit)
+            };
+
             let commits = stdout
                 .split('\x1e')
                 .map(|r| r.trim())
                 .filter(|r| !r.is_empty())
                 .map(|rec| {
                     let parts: Vec<&str> = rec.split('\x1f').collect();
+                    let sha = parts.first().copied().unwrap_or("").to_string();
+                    let unpushed = unpushed_shas.contains(&sha);
                     CommitInfo {
-                        sha: parts.first().copied().unwrap_or("").to_string(),
+                        sha,
                         short_sha: parts.get(1).copied().unwrap_or("").to_string(),
                         author: parts.get(2).copied().unwrap_or("").to_string(),
                         email: parts.get(3).copied().unwrap_or("").to_string(),
                         relative_date: parts.get(4).copied().unwrap_or("").to_string(),
                         subject: parts.get(5).copied().unwrap_or("").to_string(),
                         refs: parts.get(6).copied().unwrap_or("").to_string(),
+                        unpushed,
                     }
                 })
                 .collect();

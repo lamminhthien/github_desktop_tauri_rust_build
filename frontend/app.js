@@ -873,10 +873,20 @@ function renderCommitRows() {
     row.className = 'git-item' + (isSelected ? ' selected' : '') + (gitState.selectedCommitSha === c.sha ? ' active' : '');
     row.style.flexDirection = 'column';
     row.style.alignItems = 'stretch';
+    const unpushedBadge = c.unpushed
+      ? '<span class="git-commit-unpushed" title="This commit has not been pushed to the remote" aria-label="Unpushed commit">' +
+          '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">' +
+            '<path d="M3.47 7.78a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0l4.25 4.25a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018L9 4.81v7.44a.75.75 0 0 1-1.5 0V4.81L4.53 7.78a.75.75 0 0 1-1.06 0Z"></path>' +
+          '</svg>' +
+        '</span>'
+      : '';
     row.innerHTML =
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px">' +
         '<span class="git-item-name" style="font-weight:600"></span>' +
-        '<button class="git-btn git-btn-sm cp-btn" title="Cherry-pick onto target branch…">🍒</button>' +
+        '<div class="git-commit-actions">' +
+          unpushedBadge +
+          '<button class="git-btn git-btn-sm cp-btn" title="Cherry-pick onto target branch…">🍒</button>' +
+        '</div>' +
       '</div>' +
       '<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)">' +
         '<span>' + escapeHtml(c.shortSha) + ' · ' + escapeHtml(c.author) + '</span>' +
