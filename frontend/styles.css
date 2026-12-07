@@ -1197,3 +1197,145 @@ html, body {
   opacity: 1;
   transform: translateY(0);
 }
+
+/* Commit tags & ref badges in history list */
+.git-commit-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+.git-commit-tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fbbf24;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* History Right-Click Context Menu */
+.git-context-menu {
+  position: fixed;
+  z-index: 1800;
+  display: none;
+  min-width: 230px;
+  max-width: 300px;
+  padding: 5px;
+  background: #1c2128;
+  border: 1px solid #30363d;
+  border-radius: 8px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
+  user-select: none;
+}
+.git-context-menu.open {
+  display: block;
+}
+.git-context-menu-header {
+  padding: 5px 10px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #8b949e;
+  border-bottom: 1px solid #2b313a;
+  margin-bottom: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-context-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #e6edf3;
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.git-context-menu-item:hover:not(:disabled) {
+  background: #1f6feb;
+  color: #ffffff;
+}
+.git-context-menu-item:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.git-context-menu-item.danger:not(:disabled) {
+  color: #ff7b72;
+}
+.git-context-menu-item.danger:hover:not(:disabled) {
+  background: rgba(248, 81, 73, 0.25);
+  color: #ffa198;
+}
+.git-context-menu-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-context-menu-item-icon {
+  width: 16px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.git-context-menu-sep {
+  height: 1px;
+  background: #2b313a;
+  margin: 4px 6px;
+}
+
+/* Reset mode radio options in History Action Modal */
+.git-reset-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.git-reset-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid #30363d;
+  background: #0d1117;
+  cursor: pointer;
+}
+.git-reset-option:hover {
+  border-color: #58a6ff;
+}
+.git-reset-option.danger {
+  border-color: rgba(248, 81, 73, 0.35);
+}
+.git-reset-option.danger:hover {
+  border-color: rgba(248, 81, 73, 0.75);
+}
+.git-reset-option input[type="radio"] {
+  margin-top: 2px;
+}
+.git-reset-option-title {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: #f0f6fc;
+}
+.git-reset-option-desc {
+  font-size: 11.5px;
+  color: #8b949e;
+  margin-top: 2px;
+}

@@ -381,6 +381,29 @@
     </div>
   </div>
 
+  <!-- History Commit Context Menu -->
+  <div id="gitCommitContextMenu" class="git-context-menu" role="menu" aria-hidden="true"></div>
+
+  <!-- History Action Modal (Create Branch / Create Tag / Amend / Squash / Reset) -->
+  <div id="gitHistoryActionModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="gitHistActionTitle">
+    <div class="ghd-dialog">
+      <div class="ghd-dialog-header">
+        <div id="gitHistActionTitle" class="ghd-dialog-title">Commit Action</div>
+        <button id="gitHistActionCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
+      </div>
+      <div class="ghd-dialog-body">
+        <div id="gitHistActionCommitPreview" class="ghd-commit-preview"></div>
+        <div id="gitHistActionFields" style="display:flex;flex-direction:column;gap:10px"></div>
+      </div>
+      <div class="ghd-dialog-footer">
+        <div class="ghd-footer-right">
+          <button id="gitHistActionCancelBtn" class="ghd-btn">Cancel</button>
+          <button id="gitHistActionConfirmBtn" class="ghd-btn ghd-btn-primary">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification -->
   <div id="toast" class="toast"></div>
 

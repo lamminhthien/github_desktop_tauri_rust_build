@@ -4,8 +4,8 @@ mod github;
 mod store;
 
 use git::{
-    BranchInfo, BranchesResult, CherryPickResult, CommitInfo, ConflictFileContent, ConflictsResult,
-    GitCredentialsStatus, GitStatus, PushResult, StashInfo,
+    BranchInfo, BranchesResult, CherryPickResult, CommitInfo, CommitMessageInfo,
+    ConflictFileContent, ConflictsResult, GitCredentialsStatus, GitStatus, PushResult, StashInfo,
 };
 use github::{DeviceFlowPollResult, DeviceFlowStart, RemoteRepo};
 use serde::Serialize;
@@ -417,6 +417,105 @@ async fn git_rebase(
     .map_err(|e| format!("Task error: {e}"))?
 }
 
+#[tauri::command]
+async fn git_create_tag(
+    repo_path: String,
+    sha: String,
+    name: String,
+    message: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        git::create_tag(Path::new(&repo_path), &sha, &name, &message)
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))?
+}
+
+#[tauri::command]
+async fn git_revert(
+    repo_path: String,
+    shas: Vec<String>,
+    action: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        git::revert_commits(Path::new(&repo_path), &shas, &action)
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))?
+}
+
+#[tauri::command]
+async fn git_commit_message(
+    repo_path: String,
+    sha: String,
+) -> Result<CommitMessageInfo, String> {
+    tokio::task::spawn_blocking(move || git::get_commit_message(Path::new(&repo_path), &sha))
+        .await
+        .map_err(|e| format!("Task error: {e}"))?
+}
+
+#[tauri::command]
+async fn git_amend_commit(
+    repo_path: String,
+    message: String,
+    description: String,
+    skip_husky: bool,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        git::amend_commit(Path::new(&repo_path), &message, &description, skip_husky)
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))?
+}
+
+#[tauri::command]
+async fn git_undo_commit(repo_path: String) -> Result<CommitMessageInfo, String> {
+    tokio::task::spawn_blocking(move || git::undo_commit(Path::new(&repo_path)))
+        .await
+        .map_err(|e| format!("Task error: {e}"))?
+}
+
+#[tauri::command]
+async fn git_reset_to_commit(
+    repo_path: String,
+    sha: String,
+    mode: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        git::reset_to_commit(Path::new(&repo_path), &sha, &mode)
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))?
+}
+
+#[tauri::command]
+async fn git_checkout_commit(repo_path: String, sha: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || git::checkout_commit(Path::new(&repo_path), &sha))
+        .await
+        .map_err(|e| format!("Task error: {e}"))?
+}
+
+#[tauri::command]
+async fn git_squash_selected(
+    repo_path: String,
+    shas: Vec<String>,
+    message: String,
+    description: String,
+    skip_husky: bool,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        git::squash_selected_commits(
+            Path::new(&repo_path),
+            &shas,
+            &message,
+            &description,
+            skip_husky,
+        )
+    })
+    .await
+    .map_err(|e| format!("Task error: {e}"))?
+}
+
 // ---- External macOS Integrations ----
 
 #[tauri::command]
@@ -487,6 +586,14 @@ pub fn run() {
             git_conflict_resolve,
             git_squash,
             git_rebase,
+            git_create_tag,
+            git_revert,
+            git_commit_message,
+            git_amend_commit,
+            git_undo_commit,
+            git_reset_to_commit,
+            git_checkout_commit,
+            git_squash_selected,
             open_external,
             get_default_clone_dir,
         ])

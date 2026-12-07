@@ -87,6 +87,12 @@ const gitState = {
     remoteRepos: [],
     selectedRepo: null,
   },
+  historyActionModal: {
+    open: false,
+    type: null,
+    commits: [],
+    onConfirm: null,
+  },
   oauthPollTimer: null,
   oauthDeviceData: null,
 };
@@ -243,6 +249,16 @@ const el = {
   cloneConfigureIdentity: document.getElementById('cloneConfigureIdentity'),
   cloneStatusText: document.getElementById('cloneStatusText'),
   cloneConfirmBtn: document.getElementById('cloneConfirmBtn'),
+
+  // History context menu & action modal
+  commitContextMenu: document.getElementById('gitCommitContextMenu'),
+  histActionModal: document.getElementById('gitHistoryActionModal'),
+  histActionTitle: document.getElementById('gitHistActionTitle'),
+  histActionCloseBtn: document.getElementById('gitHistActionCloseBtn'),
+  histActionCommitPreview: document.getElementById('gitHistActionCommitPreview'),
+  histActionFields: document.getElementById('gitHistActionFields'),
+  histActionCancelBtn: document.getElementById('gitHistActionCancelBtn'),
+  histActionConfirmBtn: document.getElementById('gitHistActionConfirmBtn'),
 };
 
 // ---- App State Sync & Rail Rendering ----
@@ -909,7 +925,7 @@ function renderCredentialsBanner(cred) {
 function renderInProgressBanner(status) {
   const ip = (status && status.inProgress) || {};
   const conflictCount = status && status.conflicts ? status.conflicts.length : 0;
-  if (!ip.rebase && !ip.cherryPick && !ip.merge) {
+  if (!ip.rebase && !ip.cherryPick && !ip.merge && !ip.revert) {
     el.inProgressBar.classList.remove('visible');
     el.inProgressBar.innerHTML = '';
     return;
@@ -940,6 +956,19 @@ function renderInProgressBanner(status) {
     document.getElementById('gitOpenConflictPopupBtn').onclick = () => openConflictModal('cherry-pick');
     document.getElementById('gitCpContBtn').onclick = () => runCherryPickAction({ action: 'continue' });
     document.getElementById('gitCpAbortBtn').onclick = () => runCherryPickAction({ action: 'abort' });
+  } else if (ip.revert) {
+    el.inProgressBar.innerHTML =
+      '<div>⚠️ <strong>Revert in progress</strong> — resolve any conflicts, then continue or abort.</div>' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+        resolveBtnHtml +
+        '<button id="gitRevertContBtn" class="git-btn git-btn-success git-btn-sm">Continue Revert</button>' +
+        '<button id="gitRevertSkipBtn" class="git-btn git-btn-sm">Skip</button>' +
+        '<button id="gitRevertAbortBtn" class="git-btn git-btn-danger git-btn-sm">Abort Revert</button>' +
+      '</div>';
+    document.getElementById('gitOpenConflictPopupBtn').onclick = () => openConflictModal('revert');
+    document.getElementById('gitRevertContBtn').onclick = () => runRevertAction({ action: 'continue' });
+    document.getElementById('gitRevertSkipBtn').onclick = () => runRevertAction({ action: 'skip' });
+    document.getElementById('gitRevertAbortBtn').onclick = () => runRevertAction({ action: 'abort' });
   } else if (ip.merge) {
     el.inProgressBar.innerHTML =
       '<div>⚠️ <strong>Merge in progress</strong> — resolve conflicts before committing.</div>' +
@@ -1122,9 +1151,93 @@ async function refreshGitBranches() {
   populate(el.historyBranchSelect, true, data.current);
 }
 
+function extractTagsFromRefs(refs) {
+  if (!refs) return [];
+  return refs
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.startsWith('tag: '))
+    .map((part) => part.slice(5).trim())
+    .filter(Boolean);
+}
+
+function isViewingCurrentBranch() {
+  const selected = (el.historyBranchSelect.value || '').trim();
+  if (!selected) return true;
+  const currentBranch = (gitState.branches && gitState.branches.current) || (gitState.status && gitState.status.branch) || '';
+  return selected === currentBranch;
+}
+
+function areSelectedCommitsContiguous() {
+  if (gitState.selectedCommitShas.length < 2) return false;
+  const selectedSet = new Set(gitState.selectedCommitShas);
+  const indices = [];
+  gitState.commits.forEach((c, idx) => {
+    if (selectedSet.has(c.sha)) indices.push(idx);
+  });
+  if (indices.length < 2) return false;
+  const minIdx = indices[0];
+  const maxIdx = indices[indices.length - 1];
+  return maxIdx - minIdx + 1 === indices.length;
+}
+
+function buildGitHubCommitUrl(sha) {
+  const remotes = (gitState.credentials && gitState.credentials.remotes) || [];
+  if (!remotes.length || !sha) return null;
+  const remote = remotes.find((r) => r.name === 'origin') || remotes[0];
+  const url = (remote && remote.url ? remote.url : '').trim();
+  if (!url) return null;
+
+  let host = '';
+  let repoPath = '';
+
+  const sshMatch = url.match(/^git@([^:]+):(.+)$/);
+  const sshProtoMatch = url.match(/^ssh:\/\/(?:[^@]+@)?([^/]+)\/(.+)$/);
+  const httpMatch = url.match(/^https?:\/\/(?:[^@]+@)?([^/]+)\/(.+)$/);
+
+  if (sshMatch) {
+    host = sshMatch[1];
+    repoPath = sshMatch[2];
+  } else if (sshProtoMatch) {
+    host = sshProtoMatch[1];
+    repoPath = sshProtoMatch[2];
+  } else if (httpMatch) {
+    host = httpMatch[1];
+    repoPath = httpMatch[2];
+  } else {
+    return null;
+  }
+
+  repoPath = repoPath.replace(/\.git$/i, '').replace(/\/+$/, '');
+  if (!host || !repoPath.includes('/')) return null;
+  return 'https://' + host + '/' + repoPath + '/commit/' + encodeURIComponent(sha);
+}
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {}
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  document.body.removeChild(ta);
+}
+
 function getSelectedCommitsChronological() {
   const selectedSet = new Set(gitState.selectedCommitShas);
   return gitState.commits.filter((c) => selectedSet.has(c.sha)).reverse();
+}
+
+function getSelectedCommitsDisplayOrder() {
+  const selectedSet = new Set(gitState.selectedCommitShas);
+  return gitState.commits.filter((c) => selectedSet.has(c.sha));
 }
 
 function updateCommitSelectionBar() {
@@ -1154,6 +1267,12 @@ function renderCommitRows() {
     row.className = 'git-item' + (isSelected ? ' selected' : '') + (gitState.selectedCommitSha === c.sha ? ' active' : '');
     row.style.flexDirection = 'column';
     row.style.alignItems = 'stretch';
+    const tags = extractTagsFromRefs(c.refs);
+    const tagsHtml = tags.length
+      ? '<div class="git-commit-tags">' +
+          tags.map((t) => '<span class="git-commit-tag-pill" title="Tag: ' + escapeHtml(t) + '">🏷️ ' + escapeHtml(t) + '</span>').join('') +
+        '</div>'
+      : '';
     const unpushedBadge = c.unpushed
       ? '<span class="git-commit-unpushed" title="This commit has not been pushed to the remote" aria-label="Unpushed commit">' +
           '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">' +
@@ -1172,7 +1291,8 @@ function renderCommitRows() {
       '<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted)">' +
         '<span>' + escapeHtml(c.shortSha) + ' · ' + escapeHtml(c.author) + '</span>' +
         '<span>' + escapeHtml(c.relativeDate) + '</span>' +
-      '</div>';
+      '</div>' +
+      tagsHtml;
     row.querySelector('.git-item-name').textContent = c.subject;
     row.querySelector('.cp-btn').onclick = (e) => {
       e.stopPropagation();
@@ -1187,9 +1307,615 @@ function renderCommitRows() {
       }
     };
     row.onclick = (e) => handleCommitRowClick(c, idx, e);
+    row.oncontextmenu = (e) => handleCommitRowContextMenu(c, idx, e);
     el.commitsList.appendChild(row);
   });
   updateCommitSelectionBar();
+}
+
+function handleCommitRowContextMenu(commit, idx, e) {
+  e.preventDefault();
+  e.stopPropagation();
+  if (!gitState.selectedCommitShas.includes(commit.sha)) {
+    gitState.selectedCommitShas = [commit.sha];
+    gitState.commitSelectionAnchor = idx;
+    gitState.selectedCommitSha = commit.sha;
+    renderCommitRows();
+    selectCommit(commit);
+  }
+  openCommitContextMenu(e.clientX, e.clientY);
+}
+
+function closeCommitContextMenu() {
+  el.commitContextMenu.classList.remove('open');
+  el.commitContextMenu.setAttribute('aria-hidden', 'true');
+  el.commitContextMenu.innerHTML = '';
+}
+
+function openCommitContextMenu(clientX, clientY) {
+  const selectedChrono = getSelectedCommitsChronological();
+  const selectedDisplay = getSelectedCommitsDisplayOrder();
+  const count = selectedChrono.length;
+  if (!count) return;
+
+  const single = count === 1 ? selectedChrono[0] : null;
+  const onCurrentBranch = isViewingCurrentBranch();
+  const headOid = gitState.status && gitState.status.oid;
+  const isHeadCommit = Boolean(single && headOid && single.sha === headOid && onCurrentBranch);
+  const singleTags = single ? extractTagsFromRefs(single.refs) : [];
+  const canSquash = count >= 2 && onCurrentBranch && areSelectedCommitsContiguous();
+  const githubUrl = single ? buildGitHubCommitUrl(single.sha) : null;
+
+  const menu = el.commitContextMenu;
+  menu.innerHTML = '';
+
+  const header = document.createElement('div');
+  header.className = 'git-context-menu-header';
+  header.textContent = single
+    ? single.shortSha + ' — ' + single.subject
+    : count + ' commits selected';
+  menu.appendChild(header);
+
+  const addItem = ({ icon, label, disabled = false, title = '', danger = false, onClick }) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'git-context-menu-item' + (danger ? ' danger' : '');
+    btn.disabled = disabled;
+    if (title) btn.title = title;
+    btn.innerHTML =
+      '<span class="git-context-menu-item-left">' +
+        '<span class="git-context-menu-item-icon">' + icon + '</span>' +
+        '<span>' + escapeHtml(label) + '</span>' +
+      '</span>';
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      closeCommitContextMenu();
+      if (!disabled && onClick) onClick();
+    };
+    menu.appendChild(btn);
+  };
+
+  const addSep = () => {
+    const sep = document.createElement('div');
+    sep.className = 'git-context-menu-sep';
+    menu.appendChild(sep);
+  };
+
+  // Group 1: Commit history mutations
+  addItem({
+    icon: '🗜️',
+    label: count >= 2 ? 'Squash ' + count + ' Commits…' : 'Squash Commits…',
+    disabled: !canSquash,
+    title: !onCurrentBranch
+      ? 'Switch to this branch to squash commits'
+      : count < 2
+      ? 'Select 2 or more contiguous commits to squash'
+      : !areSelectedCommitsContiguous()
+      ? 'Selected commits must be contiguous to squash'
+      : 'Squash selected commits into one commit',
+    onClick: () => openSquashSelectedModal(selectedChrono),
+  });
+
+  addItem({
+    icon: '✏️',
+    label: 'Amend Commit…',
+    disabled: !isHeadCommit,
+    title: isHeadCommit
+      ? 'Edit the latest commit message and include staged changes'
+      : 'Only the latest commit (HEAD) on the current branch can be amended',
+    onClick: () => openAmendCommitModal(single),
+  });
+
+  addItem({
+    icon: '↶',
+    label: 'Undo Commit',
+    disabled: !isHeadCommit,
+    title: isHeadCommit
+      ? 'Undo the latest commit and keep its changes staged'
+      : 'Only the latest commit (HEAD) on the current branch can be undone',
+    onClick: () => handleUndoCommit(single),
+  });
+
+  addItem({
+    icon: '↩️',
+    label: count > 1 ? 'Revert Changes in ' + count + ' Commits' : 'Revert Changes in Commit',
+    disabled: !onCurrentBranch,
+    title: onCurrentBranch
+      ? 'Create revert commit(s) undoing the selected changes'
+      : 'Switch to this branch to revert commits',
+    onClick: () => handleRevertSelectedCommits(selectedDisplay),
+  });
+
+  addItem({
+    icon: '🍒',
+    label: count > 1 ? 'Cherry-pick ' + count + ' Commits…' : 'Cherry-pick Commit…',
+    onClick: () => openCherryPickModal(selectedChrono),
+  });
+
+  addSep();
+
+  // Group 2: Branch / Tag / Checkout / Reset
+  addItem({
+    icon: '🌿',
+    label: 'Create Branch from Commit…',
+    disabled: !single,
+    title: single ? 'Create a new branch starting at ' + single.shortSha : 'Select a single commit',
+    onClick: () => openCreateBranchFromCommitModal(single),
+  });
+
+  addItem({
+    icon: '🏷️',
+    label: 'Create Tag…',
+    disabled: !single,
+    title: single ? 'Create a Git tag at ' + single.shortSha : 'Select a single commit',
+    onClick: () => openCreateTagModal(single),
+  });
+
+  addItem({
+    icon: '📌',
+    label: 'Checkout Commit',
+    disabled: !single,
+    title: single ? 'Checkout ' + single.shortSha + ' in detached HEAD state' : 'Select a single commit',
+    onClick: () => handleCheckoutCommit(single),
+  });
+
+  addItem({
+    icon: '⏪',
+    label: 'Reset to Commit…',
+    disabled: !single || !onCurrentBranch,
+    title: !single
+      ? 'Select a single commit'
+      : !onCurrentBranch
+      ? 'Switch to this branch to reset'
+      : 'Reset current branch HEAD to ' + single.shortSha,
+    danger: true,
+    onClick: () => openResetToCommitModal(single),
+  });
+
+  addSep();
+
+  // Group 3: Copy & View on GitHub
+  addItem({
+    icon: '📋',
+    label: count > 1 ? 'Copy ' + count + ' SHAs' : 'Copy SHA',
+    onClick: async () => {
+      const text = selectedDisplay.map((c) => c.sha).join('\n');
+      await copyTextToClipboard(text);
+      showToast(count > 1 ? 'Copied ' + count + ' SHAs' : 'Copied SHA: ' + single.shortSha);
+    },
+  });
+
+  addItem({
+    icon: '🏷️',
+    label:
+      singleTags.length === 1
+        ? 'Copy Tag (' + singleTags[0] + ')'
+        : singleTags.length > 1
+        ? 'Copy Tags (' + singleTags.length + ')'
+        : 'Copy Tag',
+    disabled: !single || singleTags.length === 0,
+    title:
+      !single
+        ? 'Select a single commit'
+        : singleTags.length === 0
+        ? 'This commit has no tags'
+        : 'Copy tag name(s): ' + singleTags.join(', '),
+    onClick: async () => {
+      const text = singleTags.join('\n');
+      await copyTextToClipboard(text);
+      showToast(
+        singleTags.length === 1
+          ? 'Copied tag: ' + singleTags[0]
+          : 'Copied ' + singleTags.length + ' tags'
+      );
+    },
+  });
+
+  addItem({
+    icon: '🌐',
+    label: 'View on GitHub',
+    disabled: !single || !githubUrl,
+    title: !single
+      ? 'Select a single commit'
+      : githubUrl
+      ? 'Open ' + githubUrl + ' in browser'
+      : 'No GitHub remote configured for this repository',
+    onClick: () => {
+      if (githubUrl) openUrlInBrowser(githubUrl);
+    },
+  });
+
+  menu.classList.add('open');
+  menu.setAttribute('aria-hidden', 'false');
+
+  // Position within viewport bounds
+  const rect = menu.getBoundingClientRect();
+  const pad = 8;
+  const left = Math.min(clientX, window.innerWidth - rect.width - pad);
+  const top = Math.min(clientY, window.innerHeight - rect.height - pad);
+  menu.style.left = Math.max(pad, left) + 'px';
+  menu.style.top = Math.max(pad, top) + 'px';
+}
+
+// ---- History Action Modal ----
+function closeHistoryActionModal() {
+  gitState.historyActionModal.open = false;
+  gitState.historyActionModal.type = null;
+  gitState.historyActionModal.commits = [];
+  gitState.historyActionModal.onConfirm = null;
+  el.histActionModal.classList.remove('open');
+  el.histActionConfirmBtn.disabled = false;
+  el.histActionConfirmBtn.className = 'ghd-btn ghd-btn-primary';
+}
+
+function openHistoryActionModal({ type, title, commits, fieldsHtml, confirmLabel, confirmDanger = false, onMount, onConfirm }) {
+  gitState.historyActionModal = { open: true, type, commits, onConfirm };
+  el.histActionTitle.textContent = title;
+  el.histActionCommitPreview.innerHTML = commits
+    .map(
+      (c) =>
+        '<div class="ghd-commit-preview-row">' +
+          '<span class="ghd-commit-preview-sha">' + escapeHtml(c.shortSha) + '</span>' +
+          '<span class="ghd-commit-preview-subj" title="' + escapeHtml(c.subject) + '">' + escapeHtml(c.subject) + '</span>' +
+        '</div>'
+    )
+    .join('');
+  el.histActionFields.innerHTML = fieldsHtml;
+  el.histActionConfirmBtn.textContent = confirmLabel;
+  el.histActionConfirmBtn.disabled = false;
+  el.histActionConfirmBtn.className = 'ghd-btn ' + (confirmDanger ? 'ghd-btn-danger' : 'ghd-btn-primary');
+  el.histActionModal.classList.add('open');
+  if (onMount) onMount();
+}
+
+function openCreateBranchFromCommitModal(commit) {
+  if (!commit) return;
+  openHistoryActionModal({
+    type: 'create-branch',
+    title: '🌿 Create Branch from Commit',
+    commits: [commit],
+    confirmLabel: 'Create Branch',
+    fieldsHtml:
+      '<div class="form-row">' +
+        '<label for="histBranchNameInput">New Branch Name</label>' +
+        '<input id="histBranchNameInput" class="git-input" placeholder="feature/my-branch" autocomplete="off" />' +
+      '</div>' +
+      '<label class="git-checkbox-row">' +
+        '<input id="histBranchCheckoutCheck" type="checkbox" checked />' +
+        '<span>Checkout branch immediately</span>' +
+      '</label>',
+    onMount: () => {
+      const inp = document.getElementById('histBranchNameInput');
+      if (inp) setTimeout(() => inp.focus(), 20);
+    },
+    onConfirm: async () => {
+      const name = (document.getElementById('histBranchNameInput').value || '').trim();
+      const checkout = document.getElementById('histBranchCheckoutCheck').checked;
+      if (!name) {
+        showToast('Please enter a branch name');
+        return;
+      }
+      await invoke('git_create_branch', {
+        repoPath: gitState.repoRoot,
+        name,
+        startPoint: commit.sha,
+        checkout,
+      });
+      closeHistoryActionModal();
+      await refreshAllGit();
+      showToast((checkout ? 'Created & checked out ' : 'Created branch ') + name);
+    },
+  });
+}
+
+function openCreateTagModal(commit) {
+  if (!commit) return;
+  openHistoryActionModal({
+    type: 'create-tag',
+    title: '🏷️ Create Tag',
+    commits: [commit],
+    confirmLabel: 'Create Tag',
+    fieldsHtml:
+      '<div class="form-row">' +
+        '<label for="histTagNameInput">Tag Name</label>' +
+        '<input id="histTagNameInput" class="git-input" placeholder="v1.0.0" autocomplete="off" />' +
+      '</div>' +
+      '<div class="form-row">' +
+        '<label for="histTagMessageInput">Annotation Message (optional — leave empty for lightweight tag)</label>' +
+        '<textarea id="histTagMessageInput" class="git-textarea" rows="2" placeholder="Release notes or tag description"></textarea>' +
+      '</div>',
+    onMount: () => {
+      const inp = document.getElementById('histTagNameInput');
+      if (inp) setTimeout(() => inp.focus(), 20);
+    },
+    onConfirm: async () => {
+      const name = (document.getElementById('histTagNameInput').value || '').trim();
+      const message = (document.getElementById('histTagMessageInput').value || '').trim();
+      if (!name) {
+        showToast('Please enter a tag name');
+        return;
+      }
+      await invoke('git_create_tag', {
+        repoPath: gitState.repoRoot,
+        sha: commit.sha,
+        name,
+        message,
+      });
+      closeHistoryActionModal();
+      await refreshAllGit();
+      showToast('Created tag ' + name + ' at ' + commit.shortSha);
+    },
+  });
+}
+
+async function openAmendCommitModal(commit) {
+  if (!commit) return;
+  let subject = commit.subject || '';
+  let body = '';
+  try {
+    const info = await invoke('git_commit_message', { repoPath: gitState.repoRoot, sha: commit.sha });
+    if (info) {
+      subject = info.subject || subject;
+      body = info.body || '';
+    }
+  } catch {}
+
+  const stagedCount = (gitState.status && gitState.status.staged ? gitState.status.staged.length : 0);
+  const stagedNotice = stagedCount > 0
+    ? '<div class="ghd-callout"><span>ℹ️</span><span><strong>' + stagedCount + ' staged file' + (stagedCount === 1 ? '' : 's') + '</strong> will also be included in the amended commit.</span></div>'
+    : '';
+
+  openHistoryActionModal({
+    type: 'amend',
+    title: '✏️ Amend Commit',
+    commits: [commit],
+    confirmLabel: 'Amend Commit',
+    fieldsHtml:
+      stagedNotice +
+      '<div class="form-row">' +
+        '<label for="histAmendSummaryInput">Commit Summary</label>' +
+        '<input id="histAmendSummaryInput" class="git-input" autocomplete="off" />' +
+      '</div>' +
+      '<div class="form-row">' +
+        '<label for="histAmendDescInput">Description (optional)</label>' +
+        '<textarea id="histAmendDescInput" class="git-textarea" rows="3"></textarea>' +
+      '</div>' +
+      '<label class="git-checkbox-row">' +
+        '<input id="histAmendSkipHusky" type="checkbox"' + (el.skipHuskyCheck.checked ? ' checked' : '') + ' />' +
+        '<span>Skip Husky / Hooks (<code>--no-verify</code>, <code>HUSKY=0</code>)</span>' +
+      '</label>',
+    onMount: () => {
+      const sumEl = document.getElementById('histAmendSummaryInput');
+      const descEl = document.getElementById('histAmendDescInput');
+      if (sumEl) {
+        sumEl.value = subject;
+        setTimeout(() => { sumEl.focus(); sumEl.select(); }, 20);
+      }
+      if (descEl) descEl.value = body;
+    },
+    onConfirm: async () => {
+      const message = (document.getElementById('histAmendSummaryInput').value || '').trim();
+      const description = (document.getElementById('histAmendDescInput').value || '').trim();
+      const skipHusky = document.getElementById('histAmendSkipHusky').checked;
+      if (!message) {
+        showToast('Commit summary is required');
+        return;
+      }
+      await invoke('git_amend_commit', {
+        repoPath: gitState.repoRoot,
+        message,
+        description,
+        skipHusky,
+      });
+      closeHistoryActionModal();
+      await refreshAllGit();
+      showToast('Amended commit ' + commit.shortSha);
+    },
+  });
+}
+
+function openSquashSelectedModal(commitsChrono) {
+  if (!commitsChrono || commitsChrono.length < 2) return;
+  const defaultSummary = commitsChrono[0].subject || '';
+  const defaultDesc = commitsChrono
+    .slice(1)
+    .map((c) => '- ' + c.subject)
+    .join('\n');
+
+  openHistoryActionModal({
+    type: 'squash-selected',
+    title: '🗜️ Squash ' + commitsChrono.length + ' Commits',
+    commits: commitsChrono,
+    confirmLabel: 'Squash ' + commitsChrono.length + ' Commits',
+    fieldsHtml:
+      '<div class="form-row">' +
+        '<label for="histSquashSummaryInput">Squashed Commit Summary</label>' +
+        '<input id="histSquashSummaryInput" class="git-input" placeholder="Combined commit summary" autocomplete="off" />' +
+      '</div>' +
+      '<div class="form-row">' +
+        '<label for="histSquashDescInput">Description (optional)</label>' +
+        '<textarea id="histSquashDescInput" class="git-textarea" rows="4"></textarea>' +
+      '</div>' +
+      '<label class="git-checkbox-row">' +
+        '<input id="histSquashSkipHusky" type="checkbox"' + (el.skipHuskyCheck.checked ? ' checked' : '') + ' />' +
+        '<span>Skip Husky / Hooks (<code>--no-verify</code>, <code>HUSKY=0</code>)</span>' +
+      '</label>',
+    onMount: () => {
+      const sumEl = document.getElementById('histSquashSummaryInput');
+      const descEl = document.getElementById('histSquashDescInput');
+      if (sumEl) {
+        sumEl.value = defaultSummary;
+        setTimeout(() => { sumEl.focus(); sumEl.select(); }, 20);
+      }
+      if (descEl) descEl.value = defaultDesc;
+    },
+    onConfirm: async () => {
+      const message = (document.getElementById('histSquashSummaryInput').value || '').trim();
+      const description = (document.getElementById('histSquashDescInput').value || '').trim();
+      const skipHusky = document.getElementById('histSquashSkipHusky').checked;
+      if (!message) {
+        showToast('Squashed commit summary is required');
+        return;
+      }
+      try {
+        await invoke('git_squash_selected', {
+          repoPath: gitState.repoRoot,
+          shas: commitsChrono.map((c) => c.sha),
+          message,
+          description,
+          skipHusky,
+        });
+        closeHistoryActionModal();
+        gitState.selectedCommitShas = [];
+        gitState.commitSelectionAnchor = -1;
+        await refreshAllGit();
+        showToast('Squashed ' + commitsChrono.length + ' commits');
+      } catch (err) {
+        const parsed = parseRustError(err);
+        if (parsed.hasConflicts) {
+          closeHistoryActionModal();
+          await refreshGitStatus();
+          showToast('Squash hit conflicts — resolve them in the popup');
+          await openConflictModal('rebase');
+        } else {
+          throw err;
+        }
+      }
+    },
+  });
+}
+
+function openResetToCommitModal(commit) {
+  if (!commit) return;
+  openHistoryActionModal({
+    type: 'reset',
+    title: '⏪ Reset Current Branch to Commit',
+    commits: [commit],
+    confirmLabel: 'Reset (Mixed)',
+    fieldsHtml:
+      '<div class="git-reset-options">' +
+        '<label class="git-reset-option">' +
+          '<input type="radio" name="histResetMode" value="soft" />' +
+          '<div>' +
+            '<div class="git-reset-option-title">Soft (<code>--soft</code>)</div>' +
+            '<div class="git-reset-option-desc">Move HEAD to this commit and keep all later changes staged.</div>' +
+          '</div>' +
+        '</label>' +
+        '<label class="git-reset-option">' +
+          '<input type="radio" name="histResetMode" value="mixed" checked />' +
+          '<div>' +
+            '<div class="git-reset-option-title">Mixed (<code>--mixed</code>)</div>' +
+            '<div class="git-reset-option-desc">Move HEAD to this commit and keep later changes unstaged in your working tree.</div>' +
+          '</div>' +
+        '</label>' +
+        '<label class="git-reset-option danger">' +
+          '<input type="radio" name="histResetMode" value="hard" />' +
+          '<div>' +
+            '<div class="git-reset-option-title" style="color:#ff7b72">Hard (<code>--hard</code>)</div>' +
+            '<div class="git-reset-option-desc">Move HEAD to this commit and permanently discard all tracked changes after it.</div>' +
+          '</div>' +
+        '</label>' +
+      '</div>',
+    onMount: () => {
+      document.querySelectorAll('input[name="histResetMode"]').forEach((radio) => {
+        radio.onchange = () => {
+          const mode = radio.value;
+          const labelMap = { soft: 'Reset (Soft)', mixed: 'Reset (Mixed)', hard: 'Reset (Hard)' };
+          el.histActionConfirmBtn.textContent = labelMap[mode] || 'Reset';
+          el.histActionConfirmBtn.className = 'ghd-btn ' + (mode === 'hard' ? 'ghd-btn-danger' : 'ghd-btn-primary');
+        };
+      });
+    },
+    onConfirm: async () => {
+      const checked = document.querySelector('input[name="histResetMode"]:checked');
+      const mode = checked ? checked.value : 'mixed';
+      if (mode === 'hard' && !confirm('Hard reset to ' + commit.shortSha + '? All uncommitted and subsequent tracked changes will be permanently discarded.')) {
+        return;
+      }
+      await invoke('git_reset_to_commit', {
+        repoPath: gitState.repoRoot,
+        sha: commit.sha,
+        mode,
+      });
+      closeHistoryActionModal();
+      gitState.selectedCommitShas = [];
+      gitState.commitSelectionAnchor = -1;
+      await refreshAllGit();
+      showToast('Reset (' + mode + ') to ' + commit.shortSha);
+    },
+  });
+}
+
+async function handleUndoCommit(commit) {
+  if (!commit) return;
+  try {
+    const undone = await invoke('git_undo_commit', { repoPath: gitState.repoRoot });
+    if (undone && undone.subject && !el.commitSummary.value.trim()) {
+      el.commitSummary.value = undone.subject;
+    }
+    if (undone && undone.body && !el.commitDesc.value.trim()) {
+      el.commitDesc.value = undone.body;
+    }
+    gitState.selectedCommitShas = [];
+    gitState.commitSelectionAnchor = -1;
+    await refreshAllGit();
+    showToast('Undid commit ' + commit.shortSha + ' — changes are staged');
+  } catch (err) {
+    showToast('Undo commit failed: ' + parseRustError(err).message);
+  }
+}
+
+async function handleCheckoutCommit(commit) {
+  if (!commit) return;
+  if (!confirm('Checkout commit ' + commit.shortSha + ' (' + commit.subject + ')?\n\nThis will put the repository in a detached HEAD state.')) {
+    return;
+  }
+  try {
+    await invoke('git_checkout_commit', { repoPath: gitState.repoRoot, sha: commit.sha });
+    await refreshAllGit();
+    showToast('Checked out commit ' + commit.shortSha + ' (detached HEAD)');
+  } catch (err) {
+    showToast('Checkout failed: ' + parseRustError(err).message);
+  }
+}
+
+async function handleRevertSelectedCommits(commitsDisplayOrder) {
+  if (!commitsDisplayOrder || !commitsDisplayOrder.length) return;
+  const label = commitsDisplayOrder.length === 1
+    ? commitsDisplayOrder[0].shortSha + ' (' + commitsDisplayOrder[0].subject + ')'
+    : commitsDisplayOrder.length + ' selected commits';
+  if (!confirm('Revert changes in ' + label + '?')) return;
+  await runRevertAction({
+    shas: commitsDisplayOrder.map((c) => c.sha),
+    action: 'revert',
+  });
+}
+
+async function runRevertAction({ shas = [], action = 'revert' }) {
+  try {
+    await invoke('git_revert', {
+      repoPath: gitState.repoRoot,
+      shas,
+      action,
+    });
+    if (gitState.conflictModal.open) closeConflictModal();
+    gitState.selectedCommitShas = [];
+    gitState.commitSelectionAnchor = -1;
+    await refreshAllGit();
+    if (action === 'abort') showToast('Revert aborted');
+    else if (action === 'skip') showToast('Skipped revert commit');
+    else showToast(shas.length > 1 ? 'Reverted ' + shas.length + ' commits' : 'Reverted commit');
+  } catch (err) {
+    const parsed = parseRustError(err);
+    await refreshGitStatus();
+    if (parsed.hasConflicts) {
+      showToast('Revert hit conflicts — resolve them in the popup');
+      if (gitState.conflictModal.open) await refreshConflictModal('revert');
+      else await openConflictModal('revert');
+    } else {
+      showToast('Revert issue: ' + parsed.message);
+    }
+  }
 }
 
 function handleCommitRowClick(commit, idx, e) {
@@ -1394,6 +2120,7 @@ async function confirmCherryPickModal() {
 // ---- Conflict Resolution Modal ----
 function getConflictOpLabels(op) {
   if (op === 'rebase') return { title: '⚠️ Resolve conflicts before rebasing', abort: 'Abort Rebase', cont: 'Continue Rebase' };
+  if (op === 'revert') return { title: '⚠️ Resolve conflicts before reverting', abort: 'Abort Revert', cont: 'Continue Revert' };
   if (op === 'merge') return { title: '⚠️ Resolve conflicts before merging', abort: 'Close', cont: 'All Conflicts Resolved' };
   return { title: '⚠️ Resolve conflicts before cherry-picking', abort: 'Abort Cherry-pick', cont: 'Continue Cherry-pick' };
 }
@@ -2136,18 +2863,55 @@ el.conflictAbortBtn.onclick = async () => {
   const op = gitState.conflictModal.operation;
   if (op === 'rebase') await runRebaseAction('abort');
   else if (op === 'cherry-pick') await runCherryPickAction({ action: 'abort' });
+  else if (op === 'revert') await runRevertAction({ action: 'abort' });
   else closeConflictModal();
 };
 el.conflictContinueBtn.onclick = async () => {
   const op = gitState.conflictModal.operation;
   if (op === 'rebase') await runRebaseAction('continue');
   else if (op === 'cherry-pick') await runCherryPickAction({ action: 'continue' });
+  else if (op === 'revert') await runRevertAction({ action: 'continue' });
   else closeConflictModal();
 };
 
+// History Action modal & context menu dismissal events
+el.histActionCloseBtn.onclick = closeHistoryActionModal;
+el.histActionCancelBtn.onclick = closeHistoryActionModal;
+el.histActionModal.onclick = (e) => { if (e.target === el.histActionModal) closeHistoryActionModal(); };
+el.histActionConfirmBtn.onclick = async () => {
+  if (!gitState.historyActionModal.onConfirm) return;
+  el.histActionConfirmBtn.disabled = true;
+  try {
+    await gitState.historyActionModal.onConfirm();
+  } catch (err) {
+    showToast('Action failed: ' + parseRustError(err).message);
+  } finally {
+    if (gitState.historyActionModal.open) {
+      el.histActionConfirmBtn.disabled = false;
+    }
+  }
+};
+el.histActionFields.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') {
+    e.preventDefault();
+    el.histActionConfirmBtn.click();
+  }
+});
+
+document.addEventListener('click', (e) => {
+  if (el.commitContextMenu.classList.contains('open') && !el.commitContextMenu.contains(e.target)) {
+    closeCommitContextMenu();
+  }
+});
+window.addEventListener('blur', closeCommitContextMenu);
+window.addEventListener('resize', closeCommitContextMenu);
+el.commitsList.addEventListener('scroll', closeCommitContextMenu);
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    if (gitState.cpModal.open) closeCherryPickModal();
+    if (el.commitContextMenu.classList.contains('open')) closeCommitContextMenu();
+    else if (gitState.historyActionModal.open) closeHistoryActionModal();
+    else if (gitState.cpModal.open) closeCherryPickModal();
     else if (gitState.conflictModal.open) closeConflictModal();
     else if (gitState.cloneModal.open) closeCloneModal();
     else if (el.accountsModal.classList.contains('open')) closeAccountsModal();

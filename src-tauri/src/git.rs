@@ -253,6 +253,7 @@ pub struct InProgressOps {
     pub rebase: bool,
     pub cherry_pick: bool,
     pub merge: bool,
+    pub revert: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -378,6 +379,7 @@ pub fn get_status(repo_root: &Path) -> Result<GitStatus, String> {
             rebase: git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists(),
             cherry_pick: git_dir.join("CHERRY_PICK_HEAD").exists(),
             merge: git_dir.join("MERGE_HEAD").exists(),
+            revert: git_dir.join("REVERT_HEAD").exists(),
         }
     } else {
         InProgressOps::default()
@@ -883,7 +885,8 @@ fn wrap_conflict_err(err: String, repo_root: &Path, operation: &str) -> String {
         let has_conflicts = !status.conflicts.is_empty()
             || status.in_progress.cherry_pick
             || status.in_progress.rebase
-            || status.in_progress.merge;
+            || status.in_progress.merge
+            || status.in_progress.revert;
         if has_conflicts {
             return GitErrorPayload::conflict(err, operation);
         }
@@ -1005,6 +1008,8 @@ pub fn get_conflict_files(repo_root: &Path) -> Result<ConflictsResult, String> {
         Some("cherry-pick".to_string())
     } else if status.in_progress.rebase {
         Some("rebase".to_string())
+    } else if status.in_progress.revert {
+        Some("revert".to_string())
     } else if status.in_progress.merge {
         Some("merge".to_string())
     } else {
@@ -1169,6 +1174,406 @@ pub fn rebase_branch(
     }
     let (stdout, _) = run_git(&["rebase", clean_target], repo_root, &opts)
         .map_err(|e| wrap_conflict_err(e, repo_root, "rebase"))?;
+    Ok(stdout.trim().to_string())
+}
+
+fn validate_sha(sha: &str) -> Result<String, String> {
+    let clean = sha.trim();
+    if clean.len() < 4 || clean.len() > 40 || !clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Invalid commit SHA.".to_string());
+    }
+    Ok(clean.to_string())
+}
+
+pub fn create_tag(
+    repo_root: &Path,
+    sha: &str,
+    name: &str,
+    message: &str,
+) -> Result<String, String> {
+    let clean_sha = validate_sha(sha)?;
+    let clean_name = name.trim();
+    if clean_name.is_empty()
+        || clean_name.contains("..")
+        || clean_name
+            .chars()
+            .any(|c| c.is_whitespace() || "~^:?*[\\".contains(c))
+    {
+        return Err("Invalid tag name.".to_string());
+    }
+    let clean_msg = message.trim();
+    if clean_msg.is_empty() {
+        run_git(
+            &["tag", clean_name, &clean_sha],
+            repo_root,
+            &GitRunOptions::default(),
+        )?;
+    } else {
+        run_git(
+            &["tag", "-a", clean_name, "-m", clean_msg, &clean_sha],
+            repo_root,
+            &GitRunOptions::default(),
+        )?;
+    }
+    Ok(clean_name.to_string())
+}
+
+pub fn revert_commits(
+    repo_root: &Path,
+    shas: &[String],
+    action: &str,
+) -> Result<String, String> {
+    let opts = GitRunOptions {
+        git_editor_true: true,
+        ..Default::default()
+    };
+
+    if action == "continue" {
+        let (stdout, _) = run_git(&["revert", "--continue"], repo_root, &opts)
+            .map_err(|e| wrap_conflict_err(e, repo_root, "revert"))?;
+        return Ok(stdout.trim().to_string());
+    }
+    if action == "skip" {
+        let (stdout, _) = run_git(&["revert", "--skip"], repo_root, &opts)
+            .map_err(|e| wrap_conflict_err(e, repo_root, "revert"))?;
+        return Ok(stdout.trim().to_string());
+    }
+    if action == "abort" {
+        let (stdout, _) = run_git(&["revert", "--abort"], repo_root, &GitRunOptions::default())
+            .map_err(GitErrorPayload::plain)?;
+        return Ok(stdout.trim().to_string());
+    }
+
+    let mut clean_shas = Vec::with_capacity(shas.len());
+    for s in shas {
+        clean_shas.push(validate_sha(s).map_err(GitErrorPayload::plain)?);
+    }
+    if clean_shas.is_empty() {
+        return Err(GitErrorPayload::plain("No commits specified to revert."));
+    }
+
+    let mut args = vec!["revert", "--no-edit"];
+    for s in &clean_shas {
+        args.push(s.as_str());
+    }
+    let (stdout, _) = run_git(&args, repo_root, &opts)
+        .map_err(|e| wrap_conflict_err(e, repo_root, "revert"))?;
+    Ok(stdout.trim().to_string())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitMessageInfo {
+    pub subject: String,
+    pub body: String,
+}
+
+pub fn get_commit_message(repo_root: &Path, sha: &str) -> Result<CommitMessageInfo, String> {
+    let clean_sha = validate_sha(sha)?;
+    let (stdout, _) = run_git(
+        &["log", "-1", "--format=%s%x1f%b", &clean_sha],
+        repo_root,
+        &GitRunOptions::default(),
+    )?;
+    let mut parts = stdout.splitn(2, '\x1f');
+    let subject = parts.next().unwrap_or("").trim().to_string();
+    let body = parts.next().unwrap_or("").trim().to_string();
+    Ok(CommitMessageInfo { subject, body })
+}
+
+pub fn amend_commit(
+    repo_root: &Path,
+    message: &str,
+    description: &str,
+    skip_husky: bool,
+) -> Result<String, String> {
+    let clean_msg = message.trim();
+    if clean_msg.is_empty() {
+        return Err("Commit message is required.".to_string());
+    }
+    let mut args = vec!["commit", "--amend", "-m", clean_msg];
+    let clean_desc = description.trim();
+    if !clean_desc.is_empty() {
+        args.push("-m");
+        args.push(clean_desc);
+    }
+    if skip_husky {
+        args.push("--no-verify");
+    }
+    let (stdout, _) = run_git(
+        &args,
+        repo_root,
+        &GitRunOptions {
+            skip_husky,
+            ..Default::default()
+        },
+    )?;
+    Ok(stdout.trim().to_string())
+}
+
+pub fn undo_commit(repo_root: &Path) -> Result<CommitMessageInfo, String> {
+    let (head_sha, _) = run_git(&["rev-parse", "HEAD"], repo_root, &GitRunOptions::default())
+        .map_err(|_| "No commit to undo.".to_string())?;
+    let msg = get_commit_message(repo_root, head_sha.trim())?;
+
+    let has_parent = run_git(
+        &["rev-parse", "--verify", "HEAD~1"],
+        repo_root,
+        &GitRunOptions::default(),
+    )
+    .is_ok();
+
+    if has_parent {
+        run_git(&["reset", "--soft", "HEAD~1"], repo_root, &GitRunOptions::default())?;
+    } else {
+        run_git(&["update-ref", "-d", "HEAD"], repo_root, &GitRunOptions::default())?;
+    }
+
+    Ok(msg)
+}
+
+pub fn reset_to_commit(repo_root: &Path, sha: &str, mode: &str) -> Result<String, String> {
+    let clean_sha = validate_sha(sha)?;
+    let flag = match mode.trim() {
+        "soft" => "--soft",
+        "mixed" => "--mixed",
+        "hard" => "--hard",
+        _ => return Err("Invalid reset mode. Expected soft, mixed, or hard.".to_string()),
+    };
+    let (stdout, _) = run_git(
+        &["reset", flag, &clean_sha],
+        repo_root,
+        &GitRunOptions::default(),
+    )?;
+    Ok(stdout.trim().to_string())
+}
+
+pub fn checkout_commit(repo_root: &Path, sha: &str) -> Result<String, String> {
+    let clean_sha = validate_sha(sha)?;
+    let (stdout, stderr) = run_git(
+        &["checkout", &clean_sha],
+        repo_root,
+        &GitRunOptions::default(),
+    )?;
+    Ok([stdout.trim(), stderr.trim()]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+struct TempFileGuard {
+    path: PathBuf,
+}
+
+impl TempFileGuard {
+    fn new(prefix: &str, content: &str, executable: bool) -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!("{prefix}-{}", Uuid::new_v4()));
+        fs::write(&path, content).map_err(|e| format!("Failed to create temporary file: {e}"))?;
+        if executable {
+            let perms = fs::Permissions::from_mode(0o700);
+            fs::set_permissions(&path, perms)
+                .map_err(|e| format!("Failed to set permissions on temporary script: {e}"))?;
+        }
+        Ok(Self { path })
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Squash 2 or more contiguous commits on the current branch.
+/// `shas` must be ordered oldest -> newest.
+pub fn squash_selected_commits(
+    repo_root: &Path,
+    shas: &[String],
+    message: &str,
+    description: &str,
+    skip_husky: bool,
+) -> Result<String, String> {
+    if shas.len() < 2 {
+        return Err(GitErrorPayload::plain(
+            "Select at least 2 commits to squash.",
+        ));
+    }
+    let clean_msg = message.trim();
+    if clean_msg.is_empty() {
+        return Err(GitErrorPayload::plain(
+            "Commit message is required for squash.",
+        ));
+    }
+
+    let mut clean_shas = Vec::with_capacity(shas.len());
+    for s in shas {
+        clean_shas.push(validate_sha(s).map_err(GitErrorPayload::plain)?);
+    }
+
+    let (porcelain, _) = run_git(&["status", "--porcelain"], repo_root, &GitRunOptions::default())
+        .map_err(GitErrorPayload::plain)?;
+    if !porcelain.trim().is_empty() {
+        return Err(GitErrorPayload::plain(
+            "Working tree has uncommitted changes. Please commit or stash them before squashing.",
+        ));
+    }
+
+    let (head_out, _) = run_git(&["rev-parse", "HEAD"], repo_root, &GitRunOptions::default())
+        .map_err(GitErrorPayload::plain)?;
+    let head_sha = head_out.trim().to_string();
+
+    let oldest = &clean_shas[0];
+    let newest = &clean_shas[clean_shas.len() - 1];
+
+    // Check if oldest has a parent
+    let oldest_parent = run_git(
+        &["rev-parse", "--verify", &format!("{oldest}^")],
+        repo_root,
+        &GitRunOptions::default(),
+    )
+    .ok()
+    .map(|(s, _)| s.trim().to_string());
+
+    // Fast path: newest selected commit is HEAD and selected commits are contiguous
+    if newest == &head_sha {
+        let rev_range = if let Some(ref parent) = oldest_parent {
+            format!("{parent}..HEAD")
+        } else {
+            "HEAD".to_string()
+        };
+        let (rev_out, _) = run_git(
+            &["rev-list", "--reverse", &rev_range],
+            repo_root,
+            &GitRunOptions::default(),
+        )
+        .map_err(GitErrorPayload::plain)?;
+        let actual: Vec<&str> = rev_out.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+        let expected: Vec<&str> = clean_shas.iter().map(|s| s.as_str()).collect();
+
+        if actual == expected {
+            if let Some(ref parent) = oldest_parent {
+                run_git(&["reset", "--soft", parent], repo_root, &GitRunOptions::default())
+                    .map_err(GitErrorPayload::plain)?;
+            } else {
+                run_git(&["update-ref", "-d", "HEAD"], repo_root, &GitRunOptions::default())
+                    .map_err(GitErrorPayload::plain)?;
+            }
+            let mut args = vec!["commit", "-m", clean_msg];
+            let clean_desc = description.trim();
+            if !clean_desc.is_empty() {
+                args.push("-m");
+                args.push(clean_desc);
+            }
+            if skip_husky {
+                args.push("--no-verify");
+            }
+            let (stdout, _) = run_git(
+                &args,
+                repo_root,
+                &GitRunOptions {
+                    skip_husky,
+                    ..Default::default()
+                },
+            )
+            .map_err(GitErrorPayload::plain)?;
+            return Ok(stdout.trim().to_string());
+        }
+    }
+
+    // General path: contiguous commits below HEAD on current branch via non-interactive rebase
+    let full_message = if description.trim().is_empty() {
+        format!("{clean_msg}\n")
+    } else {
+        format!("{clean_msg}\n\n{}\n", description.trim())
+    };
+    let msg_guard = TempFileGuard::new("git-studio-squash-msg", &full_message, false)
+        .map_err(GitErrorPayload::plain)?;
+
+    let editor_script = "#!/bin/sh\ncp \"$GIT_STUDIO_SQUASH_MSG_FILE\" \"$1\"\n";
+    let editor_guard = TempFileGuard::new("git-studio-squash-editor.sh", editor_script, true)
+        .map_err(GitErrorPayload::plain)?;
+
+    let mut seq_cases = String::new();
+    for sha in &clean_shas[1..] {
+        seq_cases.push_str(&format!(
+            "      case \"{sha}\" in \"$sha\"*) is_fixup=1 ;; esac\n"
+        ));
+    }
+
+    let seq_script = format!(
+        "#!/bin/sh\n\
+FILE=\"$1\"\n\
+TMP=\"$FILE.tmp\"\n\
+: > \"$TMP\"\n\
+while IFS= read -r line; do\n\
+  case \"$line\" in\n\
+    \"pick \"*)\n\
+      rest=\"${{line#pick }}\"\n\
+      sha=\"${{rest%% *}}\"\n\
+      is_oldest=0\n\
+      case \"{oldest}\" in \"$sha\"*) is_oldest=1 ;; esac\n\
+      if [ \"$is_oldest\" = \"1\" ]; then\n\
+        printf 'reword %s\\n' \"$rest\" >> \"$TMP\"\n\
+      else\n\
+        is_fixup=0\n\
+{seq_cases}\
+        if [ \"$is_fixup\" = \"1\" ]; then\n\
+          printf 'fixup %s\\n' \"$rest\" >> \"$TMP\"\n\
+        else\n\
+          printf '%s\\n' \"$line\" >> \"$TMP\"\n\
+        fi\n\
+      fi\n\
+      ;;\n\
+    *)\n\
+      printf '%s\\n' \"$line\" >> \"$TMP\"\n\
+      ;;\n\
+  esac\n\
+done < \"$FILE\"\n\
+mv \"$TMP\" \"$FILE\"\n"
+    );
+    let seq_guard = TempFileGuard::new("git-studio-squash-seq.sh", &seq_script, true)
+        .map_err(GitErrorPayload::plain)?;
+
+    let mut cmd = Command::new("git");
+    cmd.current_dir(repo_root);
+    let current_path = std::env::var("PATH").unwrap_or_default();
+    cmd.env(
+        "PATH",
+        format!("/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:{current_path}"),
+    );
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.env("GIT_SEQUENCE_EDITOR", &seq_guard.path);
+    cmd.env("GIT_EDITOR", &editor_guard.path);
+    cmd.env("GIT_STUDIO_SQUASH_MSG_FILE", &msg_guard.path);
+    if skip_husky {
+        cmd.env("HUSKY", "0");
+    }
+
+    cmd.args(["rebase", "-i"]);
+    if let Some(ref parent) = oldest_parent {
+        cmd.arg(parent);
+    } else {
+        cmd.arg("--root");
+    }
+
+    let output = cmd
+        .output()
+        .map_err(|e| GitErrorPayload::plain(format!("Failed to execute git rebase: {e}")))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+
+    if !output.status.success() {
+        let msg = if !stderr.trim().is_empty() {
+            stderr.trim().to_string()
+        } else if !stdout.trim().is_empty() {
+            stdout.trim().to_string()
+        } else {
+            "git rebase failed while squashing commits".to_string()
+        };
+        return Err(wrap_conflict_err(msg, repo_root, "rebase"));
+    }
+
     Ok(stdout.trim().to_string())
 }
 
