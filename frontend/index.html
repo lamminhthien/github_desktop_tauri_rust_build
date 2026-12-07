@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Git Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Repository Rail -->
+    <aside class="repo-rail">
+      <div class="rail-header">
+        <div class="rail-brand">
+          <span class="rail-logo">🌿</span>
+          <span>Git Studio</span>
+        </div>
+        <button id="openAccountsBtn" class="git-btn git-btn-sm" title="Manage GitHub Accounts">
+          👤 <span id="accountsCountBadge">Accounts</span>
+        </button>
+      </div>
+
+      <div class="rail-actions">
+        <button id="addLocalRepoBtn" class="git-btn" style="flex:1;justify-content:center" title="Add an existing local Git repository">
+          ＋ Add Repo
+        </button>
+        <button id="openCloneModalBtn" class="git-btn git-btn-primary" style="flex:1;justify-content:center" title="Clone from GitHub or URL">
+          ⬇ Clone
+        </button>
+      </div>
+
+      <div class="rail-search">
+        <input id="repoFilterInput" class="git-input" style="width:100%" placeholder="Filter repositories..." autocomplete="off" />
+      </div>
+
+      <div id="repoList" class="rail-list"></div>
+
+      <div class="rail-footer">
+        <span id="railAccountSummary" class="rail-account-summary">No GitHub accounts signed in</span>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area">
+      <!-- Empty / Welcome State -->
+      <div id="welcomeView" class="welcome-view">
+        <div class="welcome-card">
+          <div class="welcome-icon">🌿</div>
+          <h1>Git Studio for macOS</h1>
+          <p>A dedicated Rust desktop Git client with multi-account GitHub authentication, repository cloning, cherry-picking, rebasing, and inline conflict resolution.</p>
+          <div class="welcome-actions">
+            <button id="welcomeAddRepoBtn" class="git-btn">📂 Add Local Repository</button>
+            <button id="welcomeCloneBtn" class="git-btn git-btn-primary">⬇ Clone Repository</button>
+            <button id="welcomeAccountsBtn" class="git-btn">👤 GitHub Accounts</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Git Studio Active Repo View -->
+      <div id="gitStudioView" class="git-tab-shell" role="region" aria-label="Git Studio">
+        <div class="git-header">
+          <div class="git-header-left">
+            <div class="git-repo-title">
+              <span id="gitRepoName"></span>
+            </div>
+            <span id="gitRepoPath" class="git-repo-path"></span>
+            <select id="gitBranchSelect" class="git-select" title="Switch branch"></select>
+            <button id="gitNewBranchBtn" class="git-btn" title="Create new branch">＋ Branch</button>
+            <button id="gitRebaseOpenBtn" class="git-btn" title="Rebase current branch">🔀 Rebase</button>
+          </div>
+          <div class="git-header-right">
+            <button id="gitFetchBtn" class="git-btn" title="Fetch all remotes">🔄 Fetch</button>
+            <button id="gitPullBtn" class="git-btn" title="Pull current branch">⬇️ Pull</button>
+            <button id="gitPushHeaderBtn" class="git-btn git-btn-primary" title="Push or Publish branch">⬆️ Push</button>
+            <button id="gitRefreshBtn" class="git-btn" title="Refresh Git status">↻</button>
+            <button id="gitOpenVsCodeBtn" class="git-btn" title="Open repo in VS Code">💻 VS Code</button>
+            <button id="gitOpenGhosttyBtn" class="git-btn" title="Open repo in Ghostty">👻 Ghostty</button>
+            <button id="gitOpenTerminalBtn" class="git-btn" title="Open repo in Terminal">🖥️ Terminal</button>
+            <button id="gitOpenFinderBtn" class="git-btn" title="Reveal in Finder">📂 Finder</button>
+          </div>
+        </div>
+
+        <div id="gitCredBar" class="git-cred-bar ok"></div>
+        <div id="gitInProgressBar" class="git-inprogress-bar"></div>
+
+        <div id="gitBranchPanel" class="git-inline-panel">
+          <strong>New Branch:</strong>
+          <input id="gitNewBranchInput" class="git-input" placeholder="feature/my-branch" style="width:200px" />
+          <span style="color:var(--muted)">from</span>
+          <select id="gitNewBranchBase" class="git-select"></select>
+          <button id="gitCreateBranchConfirmBtn" class="git-btn git-btn-primary">Create &amp; Checkout</button>
+          <button id="gitBranchPanelCancelBtn" class="git-btn">Cancel</button>
+        </div>
+
+        <div id="gitRebasePanel" class="git-inline-panel">
+          <strong>Rebase current branch onto:</strong>
+          <select id="gitRebaseTargetSelect" class="git-select"></select>
+          <button id="gitRebaseConfirmBtn" class="git-btn git-btn-primary">Start Rebase</button>
+          <button id="gitRebaseCancelBtn" class="git-btn">Cancel</button>
+        </div>
+
+        <div class="git-tabs">
+          <button class="git-tab active" data-git-tab="changes">Changes <span id="gitChangesCount"></span></button>
+          <button class="git-tab" data-git-tab="history">History (Cherry-pick / Squash)</button>
+          <button class="git-tab" data-git-tab="stashes">Stashes <span id="gitStashesCount"></span></button>
+        </div>
+
+        <div id="gitTabChanges" class="git-workspace">
+          <div class="git-sidebar">
+            <div class="git-list-scroll" id="gitChangesList"></div>
+            <div class="git-commit-box">
+              <input id="gitCommitSummary" class="git-input" placeholder="Commit summary (required)" />
+              <textarea id="gitCommitDesc" class="git-textarea" rows="2" placeholder="Description (optional)"></textarea>
+              <label class="git-checkbox-row">
+                <input id="gitSkipHuskyCheck" type="checkbox" />
+                <span>Skip Husky / Hooks (<code>--no-verify</code>, <code>HUSKY=0</code>)</span>
+              </label>
+              <div style="display:flex;gap:6px">
+                <button id="gitCommitBtn" class="git-btn git-btn-success" style="flex:1;justify-content:center">✓ Commit</button>
+                <button id="gitPublishBtn" class="git-btn git-btn-primary" style="flex:1;justify-content:center">⬆️ Push</button>
+              </div>
+            </div>
+          </div>
+          <div class="git-diff-pane">
+            <div id="gitChangesDiffHead" class="git-diff-head">Select a file to view code changes</div>
+            <div id="gitChangesDiffBody" class="git-diff-body"><div class="git-empty">Select a changed file on the left to inspect its diff.</div></div>
+          </div>
+        </div>
+
+        <div id="gitTabHistory" class="git-workspace" style="display:none">
+          <div class="git-sidebar">
+            <div style="padding:8px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px;background:#16161a">
+              <div style="display:flex;gap:6px;align-items:center">
+                <select id="gitHistoryBranchSelect" class="git-select" style="flex:1" title="View commits from branch"></select>
+                <button id="gitToggleSquashBtn" class="git-btn git-btn-sm" title="Squash last N commits">🗜️ Squash</button>
+              </div>
+              <div id="gitSquashBox" style="display:none;flex-direction:column;gap:6px;padding-top:4px;border-top:1px solid var(--border)">
+                <div style="display:flex;gap:6px;align-items:center;font-size:11.5px">
+                  <span>Squash last</span>
+                  <input id="gitSquashCount" class="git-input" type="number" min="2" max="50" value="2" style="width:60px" />
+                  <span>commits</span>
+                </div>
+                <input id="gitSquashMessage" class="git-input" placeholder="Squashed commit message" />
+                <button id="gitSquashConfirmBtn" class="git-btn git-btn-primary git-btn-sm">Squash Commits</button>
+              </div>
+            </div>
+            <div id="gitCommitSelectionBar" class="git-commit-selection-bar">
+              <span id="gitCommitSelectionLabel">0 commits selected</span>
+              <div style="display:flex;gap:5px">
+                <button id="gitSelectionCherryPickBtn" class="git-btn git-btn-primary git-btn-sm">🍒 Cherry-pick…</button>
+                <button id="gitSelectionClearBtn" class="git-btn git-btn-sm" title="Clear selection">✕</button>
+              </div>
+            </div>
+            <div class="git-list-scroll git-commits-list" id="gitCommitsList"></div>
+          </div>
+          <div class="git-diff-pane">
+            <div id="gitHistoryDiffHead" class="git-diff-head">Select a commit to view diff (Shift+Click to select multiple)</div>
+            <div id="gitHistoryDiffBody" class="git-diff-body"><div class="git-empty">Click any commit on the left to inspect its changes, Shift+Click to select multiple commits, or click 🍒 to cherry-pick.</div></div>
+          </div>
+        </div>
+
+        <div id="gitTabStashes" class="git-workspace" style="display:none">
+          <div class="git-sidebar">
+            <div style="padding:8px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px;background:#16161a">
+              <input id="gitStashMessage" class="git-input" placeholder="Stash message (optional)" />
+              <label class="git-checkbox-row">
+                <input id="gitStashUntracked" type="checkbox" checked />
+                <span>Include untracked files (-u)</span>
+              </label>
+              <button id="gitStashPushBtn" class="git-btn git-btn-primary">📦 Stash Current Changes</button>
+            </div>
+            <div class="git-list-scroll" id="gitStashesList"></div>
+          </div>
+          <div class="git-diff-pane">
+            <div id="gitStashDiffHead" class="git-diff-head">Select a stash to inspect</div>
+            <div id="gitStashDiffBody" class="git-diff-body"><div class="git-empty">Select a stash entry on the left to preview its diff.</div></div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Multi-Account GitHub Manager Modal -->
+  <div id="accountsModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true">
+    <div class="ghd-dialog wide">
+      <div class="ghd-dialog-header">
+        <div class="ghd-dialog-title">👤 GitHub Accounts (Multi-Account)</div>
+        <button id="accountsModalCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
+      </div>
+      <div class="ghd-dialog-body">
+        <div class="acct-toolbar">
+          <span style="color:#8b949e;font-size:12px">Tokens are stored securely in macOS Keychain and injected per repository.</span>
+          <button id="importGhCliBtn" class="ghd-btn ghd-btn-sm">⚡ Import from gh CLI</button>
+        </div>
+
+        <div id="accountsList" class="acct-list"></div>
+
+        <div class="acct-add-box">
+          <div class="acct-mode-tabs">
+            <button class="acct-mode-tab active" data-acct-mode="pat">🔑 Personal Access Token</button>
+            <button class="acct-mode-tab" data-acct-mode="oauth">🌐 Browser Login (OAuth Device)</button>
+          </div>
+
+          <!-- PAT Form -->
+          <div id="acctPatForm" class="acct-form">
+            <div class="form-row">
+              <label>GitHub Host</label>
+              <input id="patHostInput" class="git-input" value="github.com" placeholder="github.com or github.company.com" />
+            </div>
+            <div class="form-row">
+              <label>Personal Access Token (classic <code>repo, read:user, user:email</code> or fine-grained)</label>
+              <input id="patTokenInput" class="git-input" type="password" placeholder="ghp_... or github_pat_..." autocomplete="off" />
+            </div>
+            <div style="display:flex;justify-content:flex-end">
+              <button id="patLoginBtn" class="ghd-btn ghd-btn-primary">Sign In with Token</button>
+            </div>
+          </div>
+
+          <!-- OAuth Device Flow Form -->
+          <div id="acctOauthForm" class="acct-form" style="display:none">
+            <div class="form-row">
+              <label>GitHub Host</label>
+              <input id="oauthHostInput" class="git-input" value="github.com" placeholder="github.com" />
+            </div>
+            <div class="form-row">
+              <label>GitHub OAuth App Client ID (with Device Flow enabled)</label>
+              <input id="oauthClientIdInput" class="git-input" placeholder="Ov23li..." />
+            </div>
+            <div id="oauthDeviceBox" class="oauth-device-box" style="display:none">
+              <div style="font-size:12px;color:#8b949e">Enter this code on GitHub in your browser:</div>
+              <div id="oauthUserCode" class="oauth-code">----</div>
+              <div id="oauthPollStatus" style="font-size:12px;color:#79c0ff">Waiting for authorization...</div>
+              <div style="display:flex;gap:8px;justify-content:center;margin-top:6px">
+                <button id="oauthCopyCodeBtn" class="ghd-btn ghd-btn-sm">📋 Copy Code</button>
+                <button id="oauthOpenBrowserBtn" class="ghd-btn ghd-btn-primary ghd-btn-sm">🌐 Open GitHub</button>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:flex-end;gap:8px">
+              <button id="oauthStartBtn" class="ghd-btn ghd-btn-primary">Start Browser Sign-In</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="ghd-dialog-footer">
+        <div class="ghd-footer-right">
+          <button id="accountsDoneBtn" class="ghd-btn">Done</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Clone Repository Modal -->
+  <div id="cloneModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true">
+    <div class="ghd-dialog wide">
+      <div class="ghd-dialog-header">
+        <div class="ghd-dialog-title">⬇ Clone Repository</div>
+        <button id="cloneModalCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
+      </div>
+      <div class="ghd-dialog-body">
+        <div class="form-row-inline">
+          <label style="min-width:110px">GitHub Account</label>
+          <select id="cloneAccountSelect" class="git-select" style="flex:1"></select>
+          <button id="cloneManageAccountsBtn" class="ghd-btn ghd-btn-sm">＋ Account</button>
+        </div>
+
+        <div class="acct-mode-tabs">
+          <button class="acct-mode-tab active" data-clone-tab="github">🐙 GitHub Repositories</button>
+          <button class="acct-mode-tab" data-clone-tab="url">🔗 URL</button>
+        </div>
+
+        <!-- GitHub Repo Picker Tab -->
+        <div id="cloneTabGithub" style="display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;gap:8px">
+            <input id="cloneRepoSearch" class="git-input" style="flex:1" placeholder="Filter your GitHub repositories..." autocomplete="off" />
+            <button id="cloneRefreshReposBtn" class="ghd-btn ghd-btn-sm">↻ Refresh</button>
+          </div>
+          <div id="cloneGithubRepoList" class="ghd-branch-list" style="max-height:220px"></div>
+        </div>
+
+        <!-- URL Tab -->
+        <div id="cloneTabUrl" style="display:none;flex-direction:column;gap:8px">
+          <div class="form-row">
+            <label>Repository URL (HTTPS or SSH)</label>
+            <input id="cloneUrlInput" class="git-input" placeholder="https://github.com/owner/repo.git" />
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label>Clone Into Folder</label>
+          <div style="display:flex;gap:8px">
+            <input id="cloneParentDirInput" class="git-input" style="flex:1" placeholder="/Users/you/Code" />
+            <button id="cloneBrowseDirBtn" class="ghd-btn">Choose…</button>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <label>Folder Name</label>
+          <input id="cloneFolderNameInput" class="git-input" placeholder="my-repo" />
+        </div>
+
+        <label class="git-checkbox-row">
+          <input id="cloneConfigureIdentity" type="checkbox" checked />
+          <span>Bind selected GitHub account &amp; set local <code>user.name</code> / <code>user.email</code></span>
+        </label>
+      </div>
+      <div class="ghd-dialog-footer">
+        <span id="cloneStatusText" style="font-size:12px;color:#8b949e"></span>
+        <div class="ghd-footer-right">
+          <button id="cloneCancelBtn" class="ghd-btn">Cancel</button>
+          <button id="cloneConfirmBtn" class="ghd-btn ghd-btn-primary">⬇ Clone Repository</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cherry-pick Target Branch Popup -->
+  <div id="gitCherryPickModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="gitCpModalTitle">
+    <div class="ghd-dialog">
+      <div class="ghd-dialog-header">
+        <div id="gitCpModalTitle" class="ghd-dialog-title">🍒 Cherry-pick commit</div>
+        <button id="gitCpModalCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
+      </div>
+      <div class="ghd-dialog-body">
+        <div id="gitCpCommitPreview" class="ghd-commit-preview"></div>
+        <div class="ghd-filter-wrap">
+          <span class="ghd-filter-icon">🔍</span>
+          <input id="gitCpBranchFilter" class="ghd-filter-input" type="text" placeholder="Filter branches" autocomplete="off" />
+        </div>
+        <div id="gitCpBranchList" class="ghd-branch-list"></div>
+        <div id="gitCpCallout" class="ghd-callout">Select a target branch to copy the selected commit(s) to.</div>
+      </div>
+      <div class="ghd-dialog-footer">
+        <div class="ghd-footer-right">
+          <button id="gitCpCancelBtn" class="ghd-btn">Cancel</button>
+          <button id="gitCpConfirmBtn" class="ghd-btn ghd-btn-primary" disabled>Copy commit</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Conflict Resolution Popup -->
+  <div id="gitConflictModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="gitConflictModalTitle">
+    <div class="ghd-dialog wide">
+      <div class="ghd-dialog-header">
+        <div id="gitConflictModalTitle" class="ghd-dialog-title">⚠️ Resolve conflicts before cherry-picking</div>
+        <button id="gitConflictModalCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
+      </div>
+      <div class="ghd-dialog-body">
+        <div id="gitConflictIntro" style="font-size:12.5px;color:#8b949e">
+          Open the conflicted files in VS Code or resolve them inline below, then continue.
+        </div>
+        <div id="gitConflictSummaryBar" class="ghd-conflict-summary unresolved">
+          <span id="gitConflictSummaryText">Checking conflicts...</span>
+          <button id="gitConflictRecheckBtn" class="ghd-btn ghd-btn-sm">↻ Re-check</button>
+        </div>
+        <div id="gitConflictFilesList" class="ghd-conflict-list"></div>
+        <div id="gitInlineResolver" class="ghd-inline-resolver">
+          <div class="ghd-resolver-head">
+            <strong id="gitResolverFileName" style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px"></strong>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button id="gitResolverUseOursBtn" class="ghd-btn ghd-btn-sm">Use Current (Ours)</button>
+              <button id="gitResolverUseTheirsBtn" class="ghd-btn ghd-btn-sm">Use Incoming (Theirs)</button>
+              <button id="gitResolverCloseBtn" class="ghd-btn ghd-btn-sm">Hide editor</button>
+            </div>
+          </div>
+          <div id="gitResolverHunks" class="ghd-hunks-list"></div>
+          <textarea id="gitResolverTextarea" class="ghd-resolver-textarea" spellcheck="false"></textarea>
+          <div class="ghd-resolver-foot">
+            <span id="gitResolverMarkerStatus">0 conflict markers remaining</span>
+            <button id="gitResolverSaveBtn" class="ghd-btn ghd-btn-success ghd-btn-sm">✓ Save &amp; Mark Resolved</button>
+          </div>
+        </div>
+      </div>
+      <div class="ghd-dialog-footer">
+        <button id="gitConflictAbortBtn" class="ghd-btn ghd-btn-danger">Abort Cherry-pick</button>
+        <div class="ghd-footer-right">
+          <button id="gitConflictCloseFooterBtn" class="ghd-btn">Close</button>
+          <button id="gitConflictContinueBtn" class="ghd-btn ghd-btn-success" disabled>Continue Cherry-pick</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
