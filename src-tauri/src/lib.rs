@@ -367,6 +367,7 @@ async fn git_stash_action(
     stash_ref: String,
     message: String,
     include_untracked: bool,
+    include_all: Option<bool>,
 ) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         git::stash_action(
@@ -375,6 +376,7 @@ async fn git_stash_action(
             &stash_ref,
             &message,
             include_untracked,
+            include_all.unwrap_or(false),
         )
     })
     .await
@@ -560,6 +562,7 @@ async fn git_squash_selected(
 fn open_external(app: String, repo_path: String) -> Result<(), String> {
     match app.as_str() {
         "vscode" => external::open_in_vscode(&repo_path),
+        "vsrustium" => external::open_in_vsrustium(&repo_path),
         "ghostty" => external::open_in_ghostty(&repo_path),
         "terminal" => external::open_in_terminal(&repo_path),
         "finder" => external::open_in_finder(&repo_path),

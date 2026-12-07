@@ -194,6 +194,7 @@ const el = {
   pushHeaderBtn: document.getElementById('gitPushHeaderBtn'),
   refreshBtn: document.getElementById('gitRefreshBtn'),
   openVsCodeBtn: document.getElementById('gitOpenVsCodeBtn'),
+  openVsRustiumBtn: document.getElementById('gitOpenVsRustiumBtn'),
   openGhosttyBtn: document.getElementById('gitOpenGhosttyBtn'),
   openTerminalBtn: document.getElementById('gitOpenTerminalBtn'),
   openFinderBtn: document.getElementById('gitOpenFinderBtn'),
@@ -221,6 +222,7 @@ const el = {
   skipHuskyCheck: document.getElementById('gitSkipHuskyCheck'),
   commitBtn: document.getElementById('gitCommitBtn'),
   publishBtn: document.getElementById('gitPublishBtn'),
+  changesStashAllBtn: document.getElementById('gitChangesStashAllBtn'),
   historyBranchSelect: document.getElementById('gitHistoryBranchSelect'),
   toggleSquashBtn: document.getElementById('gitToggleSquashBtn'),
   squashBox: document.getElementById('gitSquashBox'),
@@ -236,6 +238,7 @@ const el = {
   historyDiffBody: document.getElementById('gitHistoryDiffBody'),
   stashMessage: document.getElementById('gitStashMessage'),
   stashUntracked: document.getElementById('gitStashUntracked'),
+  stashAll: document.getElementById('gitStashAll'),
   stashPushBtn: document.getElementById('gitStashPushBtn'),
   stashesList: document.getElementById('gitStashesList'),
   stashDiffHead: document.getElementById('gitStashDiffHead'),
@@ -1210,6 +1213,7 @@ function renderChangesList(status) {
   const conflicts = status.conflicts || [];
   const total = staged.length + unstaged.length + conflicts.length;
   el.changesCount.textContent = total ? '(' + total + ')' : '';
+  if (el.changesStashAllBtn) el.changesStashAllBtn.disabled = !total;
 
   const list = el.changesList;
   list.innerHTML = '';
@@ -2438,6 +2442,12 @@ function renderConflictFilesList() {
       vsBtn.onclick = () => invoke('open_external', { app: 'vscode', repoPath: gitState.repoRoot });
       actions.appendChild(vsBtn);
 
+      const vsRustiumBtn = document.createElement('button');
+      vsRustiumBtn.className = 'ghd-btn ghd-btn-sm';
+      vsRustiumBtn.textContent = '🦀 VSRustium';
+      vsRustiumBtn.onclick = () => invoke('open_external', { app: 'vsrustium', repoPath: gitState.repoRoot });
+      actions.appendChild(vsRustiumBtn);
+
       if (!conflict.binary && !conflict.missing) {
         const resolveBtn = document.createElement('button');
         resolveBtn.className = 'ghd-btn ghd-btn-primary ghd-btn-sm';
@@ -2587,18 +2597,22 @@ async function selectStash(ref) {
   }
 }
 
-async function runStashAction(action, stashRef) {
+async function runStashAction(action, stashRef, overrides = {}) {
   try {
+    const message = overrides.message !== undefined ? overrides.message : el.stashMessage.value;
+    const includeUntracked = overrides.includeUntracked !== undefined ? overrides.includeUntracked : el.stashUntracked.checked;
+    const includeAll = overrides.includeAll !== undefined ? overrides.includeAll : el.stashAll.checked;
     await invoke('git_stash_action', {
       repoPath: gitState.repoRoot,
       action,
       stashRef,
-      message: el.stashMessage.value,
-      includeUntracked: el.stashUntracked.checked,
+      message,
+      includeUntracked,
+      includeAll,
     });
-    if (action === 'push') el.stashMessage.value = '';
+    if (action === 'push' && overrides.message === undefined) el.stashMessage.value = '';
     await refreshAllGit();
-    showToast('Stash ' + action + ' completed');
+    showToast(overrides.toast || ('Stash ' + action + ' completed'));
   } catch (err) {
     showToast('Stash error: ' + parseRustError(err).message);
   }
@@ -2876,6 +2890,7 @@ el.cloneConfirmBtn.onclick = async () => {
 // Git Studio events
 el.refreshBtn.onclick = () => refreshAllGit().catch((e) => showToast(parseRustError(e).message));
 el.openVsCodeBtn.onclick = () => invoke('open_external', { app: 'vscode', repoPath: gitState.repoRoot }).catch((e) => showToast(parseRustError(e).message));
+el.openVsRustiumBtn.onclick = () => invoke('open_external', { app: 'vsrustium', repoPath: gitState.repoRoot }).catch((e) => showToast(parseRustError(e).message));
 el.openGhosttyBtn.onclick = () => invoke('open_external', { app: 'ghostty', repoPath: gitState.repoRoot }).catch((e) => showToast(parseRustError(e).message));
 el.openTerminalBtn.onclick = () => invoke('open_external', { app: 'terminal', repoPath: gitState.repoRoot }).catch((e) => showToast(parseRustError(e).message));
 el.openFinderBtn.onclick = () => invoke('open_external', { app: 'finder', repoPath: gitState.repoRoot }).catch((e) => showToast(parseRustError(e).message));
@@ -3020,7 +3035,22 @@ el.squashConfirmBtn.onclick = async () => {
   }
 };
 
+el.stashAll.onchange = () => {
+  if (el.stashAll.checked) {
+    el.stashUntracked.checked = true;
+    el.stashUntracked.disabled = true;
+  } else {
+    el.stashUntracked.disabled = false;
+  }
+};
 el.stashPushBtn.onclick = () => runStashAction('push', 'stash@{0}');
+el.changesStashAllBtn.onclick = () =>
+  runStashAction('push', 'stash@{0}', {
+    message: '',
+    includeUntracked: true,
+    includeAll: false,
+    toast: 'All changes stashed',
+  });
 
 el.selectionCherryPickBtn.onclick = () => {
   const selected = getSelectedCommitsChronological();

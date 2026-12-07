@@ -11,6 +11,17 @@ pub fn open_in_vscode(repo_path: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn open_in_vsrustium(repo_path: &str) -> Result<(), String> {
+    if Command::new("vsrustium").arg(repo_path).spawn().is_ok() {
+        return Ok(());
+    }
+    Command::new("open")
+        .args(["-a", "VSRustium", repo_path])
+        .spawn()
+        .map_err(|e| format!("Failed to open VSRustium: {e}"))?;
+    Ok(())
+}
+
 pub fn open_in_ghostty(repo_path: &str) -> Result<(), String> {
     Command::new("open")
         .args(["-a", "Ghostty", repo_path])

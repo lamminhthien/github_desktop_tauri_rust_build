@@ -858,10 +858,13 @@ pub fn stash_action(
     stash_ref: &str,
     message: &str,
     include_untracked: bool,
+    include_all: bool,
 ) -> Result<String, String> {
     if action == "push" {
         let mut args = vec!["stash", "push"];
-        if include_untracked {
+        if include_all {
+            args.push("-a");
+        } else if include_untracked {
             args.push("-u");
         }
         let clean_msg = message.trim();

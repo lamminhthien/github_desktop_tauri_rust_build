@@ -92,6 +92,7 @@
             <button id="gitPushHeaderBtn" class="git-btn git-btn-primary" title="Push or Publish branch">⬆️ Push</button>
             <button id="gitRefreshBtn" class="git-btn" title="Refresh Git status">↻</button>
             <button id="gitOpenVsCodeBtn" class="git-btn" title="Open repo in VS Code">💻 VS Code</button>
+            <button id="gitOpenVsRustiumBtn" class="git-btn" title="Open repo in VSRustium">🦀 VSRustium</button>
             <button id="gitOpenGhosttyBtn" class="git-btn" title="Open repo in Ghostty">👻 Ghostty</button>
             <button id="gitOpenTerminalBtn" class="git-btn" title="Open repo in Terminal">🖥️ Terminal</button>
             <button id="gitOpenFinderBtn" class="git-btn" title="Reveal in Finder">📂 Finder</button>
@@ -137,6 +138,7 @@
                 <button id="gitCommitBtn" class="git-btn git-btn-success" style="flex:1;justify-content:center">✓ Commit</button>
                 <button id="gitPublishBtn" class="git-btn git-btn-primary" style="flex:1;justify-content:center">⬆️ Push</button>
               </div>
+              <button id="gitChangesStashAllBtn" class="git-btn" style="width:100%;justify-content:center" title="Stash all current changes including untracked files (git stash push -u)">📦 Stash All Changes</button>
             </div>
           </div>
           <div class="git-diff-pane">
@@ -184,6 +186,10 @@
               <label class="git-checkbox-row">
                 <input id="gitStashUntracked" type="checkbox" checked />
                 <span>Include untracked files (-u)</span>
+              </label>
+              <label class="git-checkbox-row" title="Include untracked and ignored files (git stash push -a)">
+                <input id="gitStashAll" type="checkbox" />
+                <span>Include ignored files (-a / Stash All)</span>
               </label>
               <button id="gitStashPushBtn" class="git-btn git-btn-primary">📦 Stash Current Changes</button>
             </div>
