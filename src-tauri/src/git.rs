@@ -486,8 +486,77 @@ pub struct BranchInfo {
 #[serde(rename_all = "camelCase")]
 pub struct BranchesResult {
     pub current: String,
+    pub default_branch: String,
     pub local: Vec<BranchInfo>,
     pub remote: Vec<BranchInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteBranchResult {
+    pub deleted_branch: String,
+    pub current_branch: String,
+}
+
+fn local_branch_exists(repo_root: &Path, branch: &str) -> bool {
+    let ref_name = format!("refs/heads/{branch}");
+    run_git(
+        &["show-ref", "--verify", "--quiet", &ref_name],
+        repo_root,
+        &GitRunOptions::default(),
+    )
+    .is_ok()
+}
+
+fn resolve_default_branch(repo_root: &Path, exclude_branch: &str) -> Result<String, String> {
+    if let Ok((sym, _)) = run_git(
+        &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+        repo_root,
+        &GitRunOptions::default(),
+    ) {
+        let candidate = sym.trim().strip_prefix("refs/remotes/origin/").unwrap_or("").trim();
+        if !candidate.is_empty()
+            && candidate != exclude_branch
+            && local_branch_exists(repo_root, candidate)
+        {
+            return Ok(candidate.to_string());
+        }
+    }
+
+    if let Ok((cfg, _)) = run_git(
+        &["config", "--get", "init.defaultBranch"],
+        repo_root,
+        &GitRunOptions::default(),
+    ) {
+        let candidate = cfg.trim();
+        if !candidate.is_empty()
+            && candidate != exclude_branch
+            && local_branch_exists(repo_root, candidate)
+        {
+            return Ok(candidate.to_string());
+        }
+    }
+
+    for candidate in ["main", "master", "develop", "trunk"] {
+        if candidate != exclude_branch && local_branch_exists(repo_root, candidate) {
+            return Ok(candidate.to_string());
+        }
+    }
+
+    if let Ok((out, _)) = run_git(
+        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+        repo_root,
+        &GitRunOptions::default(),
+    ) {
+        for line in out.lines() {
+            let candidate = line.trim();
+            if !candidate.is_empty() && candidate != exclude_branch {
+                return Ok(candidate.to_string());
+            }
+        }
+    }
+
+    Err("No other local branch available to switch to.".to_string())
 }
 
 pub fn get_branches(repo_root: &Path) -> Result<BranchesResult, String> {
@@ -521,9 +590,11 @@ pub fn get_branches(repo_root: &Path) -> Result<BranchesResult, String> {
         .find(|b| b.current)
         .map(|b| b.name.clone())
         .unwrap_or_default();
+    let default_branch = resolve_default_branch(repo_root, "").unwrap_or_default();
 
     Ok(BranchesResult {
         current,
+        default_branch,
         local,
         remote,
     })
@@ -562,6 +633,53 @@ pub fn switch_branch(repo_root: &Path, name: &str) -> Result<String, String> {
     }
     run_git(&["checkout", clean], repo_root, &GitRunOptions::default())?;
     Ok(clean.to_string())
+}
+
+pub fn delete_branch(
+    repo_root: &Path,
+    name: &str,
+    force: bool,
+) -> Result<DeleteBranchResult, String> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return Err("Missing branch name.".to_string());
+    }
+    if !local_branch_exists(repo_root, clean) {
+        return Err(format!("Branch \"{clean}\" does not exist locally."));
+    }
+
+    let current = run_git(
+        &["symbolic-ref", "--quiet", "--short", "HEAD"],
+        repo_root,
+        &GitRunOptions::default(),
+    )
+    .map(|(out, _)| out.trim().to_string())
+    .unwrap_or_default();
+
+    let mut switched_to: Option<String> = None;
+    if current == clean {
+        let fallback = resolve_default_branch(repo_root, clean)?;
+        run_git(&["checkout", &fallback], repo_root, &GitRunOptions::default())?;
+        switched_to = Some(fallback);
+    }
+
+    let delete_flag = if force { "-D" } else { "-d" };
+    if let Err(err) = run_git(
+        &["branch", delete_flag, clean],
+        repo_root,
+        &GitRunOptions::default(),
+    ) {
+        if switched_to.is_some() {
+            let _ = run_git(&["checkout", clean], repo_root, &GitRunOptions::default());
+        }
+        return Err(err);
+    }
+
+    let current_branch = switched_to.unwrap_or(current);
+    Ok(DeleteBranchResult {
+        deleted_branch: clean.to_string(),
+        current_branch,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -741,6 +859,7 @@ pub fn push_or_publish(
     publish: bool,
     skip_husky: bool,
     force_with_lease: bool,
+    force: bool,
     account_id: Option<String>,
 ) -> Result<PushResult, String> {
     let status = get_status(repo_root)?;
@@ -754,7 +873,9 @@ pub fn push_or_publish(
         args.push("origin");
         args.push(&status.branch);
     }
-    if force_with_lease {
+    if force {
+        args.push("--force");
+    } else if force_with_lease {
         args.push("--force-with-lease");
     }
     if skip_husky {
@@ -1690,4 +1811,58 @@ pub fn add_or_update_saved_repo(
     state.repositories.insert(0, saved.clone());
     save_state(&state)?;
     Ok(saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn init_temp_repo(default_branch: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("git_studio_test_{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        run_git(&["init", "-b", default_branch], &dir, &GitRunOptions::default()).unwrap();
+        run_git(&["config", "user.name", "Test"], &dir, &GitRunOptions::default()).unwrap();
+        run_git(&["config", "user.email", "test@example.com"], &dir, &GitRunOptions::default()).unwrap();
+        fs::write(dir.join("README.md"), "hello\n").unwrap();
+        run_git(&["add", "README.md"], &dir, &GitRunOptions::default()).unwrap();
+        run_git(&["commit", "-m", "initial"], &dir, &GitRunOptions::default()).unwrap();
+        dir
+    }
+
+    #[test]
+    fn delete_current_branch_switches_to_master() {
+        let repo = init_temp_repo("master");
+        create_branch(&repo, "feature/test", "", true).unwrap();
+
+        let res = delete_branch(&repo, "feature/test", false).unwrap();
+        assert_eq!(res.deleted_branch, "feature/test");
+        assert_eq!(res.current_branch, "master");
+
+        let branches = get_branches(&repo).unwrap();
+        assert_eq!(branches.current, "master");
+        assert!(!branches.local.iter().any(|b| b.name == "feature/test"));
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn delete_unmerged_branch_restores_on_failure_and_succeeds_with_force() {
+        let repo = init_temp_repo("main");
+        create_branch(&repo, "feature/unmerged", "", true).unwrap();
+        fs::write(repo.join("work.txt"), "wip\n").unwrap();
+        run_git(&["add", "work.txt"], &repo, &GitRunOptions::default()).unwrap();
+        run_git(&["commit", "-m", "wip"], &repo, &GitRunOptions::default()).unwrap();
+
+        let err = delete_branch(&repo, "feature/unmerged", false).unwrap_err();
+        assert!(err.contains("not fully merged") || err.contains("git branch -D"));
+        assert_eq!(get_branches(&repo).unwrap().current, "feature/unmerged");
+
+        let res = delete_branch(&repo, "feature/unmerged", true).unwrap();
+        assert_eq!(res.deleted_branch, "feature/unmerged");
+        assert_eq!(res.current_branch, "main");
+        assert_eq!(get_branches(&repo).unwrap().current, "main");
+
+        let _ = fs::remove_dir_all(&repo);
+    }
 }

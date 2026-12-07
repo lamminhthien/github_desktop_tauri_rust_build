@@ -84,12 +84,14 @@
             <span id="gitRepoPath" class="git-repo-path"></span>
             <select id="gitBranchSelect" class="git-select" title="Switch branch"></select>
             <button id="gitNewBranchBtn" class="git-btn" title="Create new branch">＋ Branch</button>
+            <button id="gitDeleteBranchBtn" class="git-btn git-btn-danger" title="Delete current branch">🗑 Delete Branch</button>
             <button id="gitRebaseOpenBtn" class="git-btn" title="Rebase current branch">🔀 Rebase</button>
           </div>
           <div class="git-header-right">
             <button id="gitFetchBtn" class="git-btn" title="Fetch all remotes">🔄 Fetch</button>
             <button id="gitPullBtn" class="git-btn" title="Pull current branch">⬇️ Pull</button>
             <button id="gitPushHeaderBtn" class="git-btn git-btn-primary" title="Push or Publish branch">⬆️ Push</button>
+            <button id="gitForcePushHeaderBtn" class="git-btn git-btn-danger" title="Force push current branch (git push --force)">⚡ Force Push</button>
             <button id="gitRefreshBtn" class="git-btn" title="Refresh Git status">↻</button>
             <button id="gitOpenVsCodeBtn" class="git-btn" title="Open repo in VS Code">💻 VS Code</button>
             <button id="gitOpenVsRustiumBtn" class="git-btn" title="Open repo in VSRustium">🦀 VSRustium</button>
@@ -137,6 +139,7 @@
               <div style="display:flex;gap:6px">
                 <button id="gitCommitBtn" class="git-btn git-btn-success" style="flex:1;justify-content:center">✓ Commit</button>
                 <button id="gitPublishBtn" class="git-btn git-btn-primary" style="flex:1;justify-content:center">⬆️ Push</button>
+                <button id="gitForcePushBtn" class="git-btn git-btn-danger" title="Force push current branch (git push --force)">⚡ Force</button>
               </div>
               <button id="gitChangesStashAllBtn" class="git-btn" style="width:100%;justify-content:center" title="Stash all current changes including untracked files (git stash push -u)">📦 Stash All Changes</button>
             </div>
@@ -423,6 +426,31 @@
         <div class="ghd-footer-right">
           <button id="gitHistActionCancelBtn" class="ghd-btn">Cancel</button>
           <button id="gitHistActionConfirmBtn" class="ghd-btn ghd-btn-primary">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Branch Warning Modal -->
+  <div id="gitDeleteBranchModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="gitDeleteBranchTitle">
+    <div class="ghd-dialog">
+      <div class="ghd-dialog-header">
+        <div id="gitDeleteBranchTitle" class="ghd-dialog-title">⚠️ Delete Branch</div>
+        <button id="gitDeleteBranchCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
+      </div>
+      <div class="ghd-dialog-body">
+        <div id="gitDeleteBranchMessage" class="ghd-callout" style="border-color:var(--danger-muted);background:var(--danger-subtle);color:var(--danger-fg-bright,#ff7b72)"></div>
+        <div id="gitDeleteBranchTargetNote" style="font-size:12.5px;color:var(--text-secondary)"></div>
+        <label class="git-checkbox-row">
+          <input id="gitDeleteBranchForceCheck" type="checkbox" />
+          <span>Force delete (delete even if branch has unmerged commits)</span>
+        </label>
+        <div id="gitDeleteBranchError" style="display:none;font-size:12px;color:var(--danger-fg,#f85149);background:var(--danger-subtle);border:1px solid var(--danger-muted);border-radius:6px;padding:8px 10px"></div>
+      </div>
+      <div class="ghd-dialog-footer">
+        <div class="ghd-footer-right">
+          <button id="gitDeleteBranchCancelBtn" class="ghd-btn">Cancel</button>
+          <button id="gitDeleteBranchConfirmBtn" class="ghd-btn ghd-btn-danger">Delete Branch</button>
         </div>
       </div>
     </div>

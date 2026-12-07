@@ -39,6 +39,8 @@ pub struct AppStateData {
     pub oauth_client_id: Option<String>,
     #[serde(default)]
     pub theme: Option<String>,
+    #[serde(default)]
+    pub zoom: Option<f64>,
 }
 
 pub fn state_file_path() -> Result<PathBuf, String> {

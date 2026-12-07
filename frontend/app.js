@@ -44,6 +44,16 @@ function parseRustError(err) {
   return { message: raw, hasConflicts: false, operation: null };
 }
 
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 2.5;
+const ZOOM_STEP = 0.1;
+
+function clampZoom(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return 1.0;
+  return Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, num)) * 100) / 100;
+}
+
 // ---- Application State ----
 const appState = {
   repositories: [],
@@ -53,6 +63,7 @@ const appState = {
   oauthClientId: '',
   repoFilter: '',
   theme: localStorage.getItem('git-studio-theme') || 'dark',
+  zoom: clampZoom(parseFloat(localStorage.getItem('git-studio-zoom')) || 1.0),
 };
 
 const GITHUB_THEMES = [
@@ -188,10 +199,12 @@ const el = {
   repoPath: document.getElementById('gitRepoPath'),
   branchSelect: document.getElementById('gitBranchSelect'),
   newBranchBtn: document.getElementById('gitNewBranchBtn'),
+  deleteBranchBtn: document.getElementById('gitDeleteBranchBtn'),
   rebaseOpenBtn: document.getElementById('gitRebaseOpenBtn'),
   fetchBtn: document.getElementById('gitFetchBtn'),
   pullBtn: document.getElementById('gitPullBtn'),
   pushHeaderBtn: document.getElementById('gitPushHeaderBtn'),
+  forcePushHeaderBtn: document.getElementById('gitForcePushHeaderBtn'),
   refreshBtn: document.getElementById('gitRefreshBtn'),
   openVsCodeBtn: document.getElementById('gitOpenVsCodeBtn'),
   openVsRustiumBtn: document.getElementById('gitOpenVsRustiumBtn'),
@@ -222,6 +235,7 @@ const el = {
   skipHuskyCheck: document.getElementById('gitSkipHuskyCheck'),
   commitBtn: document.getElementById('gitCommitBtn'),
   publishBtn: document.getElementById('gitPublishBtn'),
+  forcePushBtn: document.getElementById('gitForcePushBtn'),
   changesStashAllBtn: document.getElementById('gitChangesStashAllBtn'),
   historyBranchSelect: document.getElementById('gitHistoryBranchSelect'),
   toggleSquashBtn: document.getElementById('gitToggleSquashBtn'),
@@ -324,6 +338,16 @@ const el = {
   histActionFields: document.getElementById('gitHistActionFields'),
   histActionCancelBtn: document.getElementById('gitHistActionCancelBtn'),
   histActionConfirmBtn: document.getElementById('gitHistActionConfirmBtn'),
+
+  // Delete branch warning modal
+  deleteBranchModal: document.getElementById('gitDeleteBranchModal'),
+  deleteBranchCloseBtn: document.getElementById('gitDeleteBranchCloseBtn'),
+  deleteBranchCancelBtn: document.getElementById('gitDeleteBranchCancelBtn'),
+  deleteBranchConfirmBtn: document.getElementById('gitDeleteBranchConfirmBtn'),
+  deleteBranchMessage: document.getElementById('gitDeleteBranchMessage'),
+  deleteBranchTargetNote: document.getElementById('gitDeleteBranchTargetNote'),
+  deleteBranchForceCheck: document.getElementById('gitDeleteBranchForceCheck'),
+  deleteBranchError: document.getElementById('gitDeleteBranchError'),
 
   // Theme / Appearance modal
   openThemeModalBtn: document.getElementById('openThemeModalBtn'),
@@ -476,6 +500,33 @@ if (systemColorSchemeMedia) {
   }
 }
 
+function applyZoom(zoomValue, { persist = false, notify = false } = {}) {
+  const normalized = clampZoom(zoomValue);
+  appState.zoom = normalized;
+  try {
+    localStorage.setItem('git-studio-zoom', String(normalized));
+  } catch {}
+
+  if (persist) {
+    invoke('set_zoom', { zoom: normalized }).catch(() => {});
+  }
+  if (notify) {
+    showToast(`Zoom: ${Math.round(normalized * 100)}%`);
+  }
+}
+
+function zoomIn() {
+  applyZoom(appState.zoom + ZOOM_STEP, { persist: true, notify: true });
+}
+
+function zoomOut() {
+  applyZoom(appState.zoom - ZOOM_STEP, { persist: true, notify: true });
+}
+
+function resetZoom() {
+  applyZoom(1.0, { persist: true, notify: true });
+}
+
 // ---- App State Sync & Rail Rendering ----
 function applyAppState(data) {
   appState.repositories = data.repositories || [];
@@ -487,6 +538,11 @@ function applyAppState(data) {
     applyTheme(data.theme, { persist: false });
   } else {
     applyTheme(appState.theme, { persist: false });
+  }
+  if (typeof data.zoom === 'number') {
+    applyZoom(data.zoom, { persist: false });
+  } else {
+    applyZoom(appState.zoom, { persist: true });
   }
   if (appState.oauthClientId && !el.oauthClientIdInput.value) {
     el.oauthClientIdInput.value = appState.oauthClientId;
@@ -1370,6 +1426,17 @@ async function refreshGitBranches() {
   populate(el.newBranchBase, true, data.current);
   populate(el.rebaseTargetSelect, true, data.current);
   populate(el.historyBranchSelect, true, data.current);
+
+  const localCount = (data.local || []).length;
+  const canDelete = Boolean(data.current) && localCount > 1;
+  el.deleteBranchBtn.disabled = !canDelete;
+  if (!data.current) {
+    el.deleteBranchBtn.title = 'Cannot delete branch while in detached HEAD state';
+  } else if (localCount <= 1) {
+    el.deleteBranchBtn.title = 'Cannot delete the only local branch in this repository';
+  } else {
+    el.deleteBranchBtn.title = 'Delete current branch "' + data.current + '"';
+  }
 }
 
 function extractTagsFromRefs(refs) {
@@ -2916,6 +2983,85 @@ el.newBranchBtn.onclick = () => {
   el.newBranchInput.focus();
 };
 el.branchPanelCancelBtn.onclick = () => el.branchPanel.classList.remove('visible');
+
+function getFallbackBranchName(excludeBranch) {
+  const branches = gitState.branches;
+  if (!branches) return '';
+  const localNames = (branches.local || []).map((b) => b.name).filter((n) => n && n !== excludeBranch);
+  if (branches.defaultBranch && branches.defaultBranch !== excludeBranch && localNames.includes(branches.defaultBranch)) {
+    return branches.defaultBranch;
+  }
+  for (const candidate of ['main', 'master', 'develop', 'trunk']) {
+    if (candidate !== excludeBranch && localNames.includes(candidate)) return candidate;
+  }
+  return localNames[0] || '';
+}
+
+function closeDeleteBranchModal() {
+  el.deleteBranchModal.classList.remove('open');
+  el.deleteBranchConfirmBtn.disabled = false;
+  el.deleteBranchConfirmBtn.textContent = 'Delete Branch';
+}
+
+function openDeleteBranchModal() {
+  const currentBranch = (gitState.branches && gitState.branches.current) || '';
+  if (!currentBranch) {
+    showToast('No active branch selected to delete');
+    return;
+  }
+  const fallbackBranch = getFallbackBranchName(currentBranch);
+  if (!fallbackBranch) {
+    showToast('Cannot delete the only local branch in this repository');
+    return;
+  }
+
+  el.branchPanel.classList.remove('visible');
+  el.rebasePanel.classList.remove('visible');
+  el.deleteBranchMessage.innerHTML =
+    '<span>⚠️</span><span>Are you sure you want to delete branch <strong>' +
+    escapeHtml(currentBranch) +
+    '</strong>? This action cannot be undone.</span>';
+  el.deleteBranchTargetNote.innerHTML =
+    'After deleting, the repository will switch to <strong>' +
+    escapeHtml(fallbackBranch) +
+    '</strong>.';
+  el.deleteBranchForceCheck.checked = false;
+  el.deleteBranchError.style.display = 'none';
+  el.deleteBranchError.textContent = '';
+  el.deleteBranchConfirmBtn.disabled = false;
+  el.deleteBranchConfirmBtn.textContent = 'Delete Branch';
+  el.deleteBranchModal.classList.add('open');
+}
+
+el.deleteBranchBtn.onclick = openDeleteBranchModal;
+el.deleteBranchCloseBtn.onclick = closeDeleteBranchModal;
+el.deleteBranchCancelBtn.onclick = closeDeleteBranchModal;
+el.deleteBranchModal.onclick = (e) => {
+  if (e.target === el.deleteBranchModal) closeDeleteBranchModal();
+};
+el.deleteBranchConfirmBtn.onclick = async () => {
+  const currentBranch = (gitState.branches && gitState.branches.current) || '';
+  if (!currentBranch) return;
+  const force = el.deleteBranchForceCheck.checked;
+  el.deleteBranchConfirmBtn.disabled = true;
+  el.deleteBranchConfirmBtn.textContent = 'Deleting…';
+  el.deleteBranchError.style.display = 'none';
+  try {
+    const res = await invoke('git_delete_branch', {
+      repoPath: gitState.repoRoot,
+      name: currentBranch,
+      force,
+    });
+    closeDeleteBranchModal();
+    await refreshAllGit();
+    showToast('Deleted "' + res.deletedBranch + '" and switched to "' + res.currentBranch + '"');
+  } catch (err) {
+    el.deleteBranchConfirmBtn.disabled = false;
+    el.deleteBranchConfirmBtn.textContent = 'Delete Branch';
+    el.deleteBranchError.textContent = parseRustError(err).message;
+    el.deleteBranchError.style.display = 'block';
+  }
+};
 el.createBranchConfirmBtn.onclick = async () => {
   try {
     const name = el.newBranchInput.value.trim();
@@ -2961,8 +3107,20 @@ el.commitBtn.onclick = async () => {
   }
 };
 
-async function doPushOrPublish() {
+async function doPushOrPublish({ force = false } = {}) {
+  const isForce = force === true;
   const active = getActiveRepo();
+  const branchName = (gitState.status && gitState.status.branch) || 'current branch';
+  if (
+    isForce &&
+    !confirm(
+      'Force push "' +
+        branchName +
+        '" to remote?\n\nThis runs `git push --force` and can overwrite remote commits.'
+    )
+  ) {
+    return;
+  }
   try {
     const publish = !(gitState.status && gitState.status.upstream);
     const skipHusky = el.skipHuskyCheck.checked;
@@ -2971,16 +3129,26 @@ async function doPushOrPublish() {
       publish,
       skipHusky,
       forceWithLease: false,
+      force: isForce,
       accountId: active ? active.accountId : null,
     });
     await refreshAllGit();
-    showToast((res.published ? 'Published ' : 'Pushed ') + res.branch + (skipHusky ? ' (skipped Husky)' : ''));
+    const actionLabel = isForce
+      ? res.published
+        ? 'Force published '
+        : 'Force pushed '
+      : res.published
+        ? 'Published '
+        : 'Pushed ';
+    showToast(actionLabel + res.branch + (skipHusky ? ' (skipped Husky)' : ''));
   } catch (err) {
-    showToast('Push failed: ' + parseRustError(err).message);
+    showToast((isForce ? 'Force push failed: ' : 'Push failed: ') + parseRustError(err).message);
   }
 }
-el.pushHeaderBtn.onclick = doPushOrPublish;
-el.publishBtn.onclick = doPushOrPublish;
+el.pushHeaderBtn.onclick = () => doPushOrPublish();
+el.publishBtn.onclick = () => doPushOrPublish();
+el.forcePushHeaderBtn.onclick = () => doPushOrPublish({ force: true });
+el.forcePushBtn.onclick = () => doPushOrPublish({ force: true });
 
 el.fetchBtn.onclick = async () => {
   const active = getActiveRepo();
@@ -3161,8 +3329,27 @@ el.themeDoneBtn.onclick = closeThemeModal;
 el.themeModal.onclick = (e) => { if (e.target === el.themeModal) closeThemeModal(); };
 
 document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {
+      e.preventDefault();
+      zoomIn();
+      return;
+    }
+    if (e.key === '-' || e.key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') {
+      e.preventDefault();
+      zoomOut();
+      return;
+    }
+    if (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') {
+      e.preventDefault();
+      resetZoom();
+      return;
+    }
+  }
+
   if (e.key === 'Escape') {
     if (el.commitContextMenu.classList.contains('open')) closeCommitContextMenu();
+    else if (el.deleteBranchModal.classList.contains('open')) closeDeleteBranchModal();
     else if (gitState.historyActionModal.open) closeHistoryActionModal();
     else if (gitState.cpModal.open) closeCherryPickModal();
     else if (gitState.conflictModal.open) closeConflictModal();

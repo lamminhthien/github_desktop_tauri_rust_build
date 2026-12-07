@@ -5,7 +5,8 @@ mod store;
 
 use git::{
     BranchInfo, BranchesResult, CherryPickResult, CommitInfo, CommitMessageInfo,
-    ConflictFileContent, ConflictsResult, GitCredentialsStatus, GitStatus, PushResult, StashInfo,
+    ConflictFileContent, ConflictsResult, DeleteBranchResult, GitCredentialsStatus, GitStatus,
+    PushResult, StashInfo,
 };
 use github::{DeviceFlowPollResult, DeviceFlowStart, RemoteRepo};
 use serde::Serialize;
@@ -46,6 +47,27 @@ fn set_theme(window: tauri::Window, theme: String) -> Result<AppStateData, Strin
 
     let mut state = load_state()?;
     state.theme = Some(normalized);
+    save_state(&state)?;
+    Ok(state)
+}
+
+fn normalize_zoom(zoom: f64) -> f64 {
+    if !zoom.is_finite() {
+        1.0
+    } else {
+        (zoom.clamp(0.5, 2.5) * 100.0).round() / 100.0
+    }
+}
+
+#[tauri::command]
+fn set_zoom(webview: tauri::Webview, zoom: f64) -> Result<AppStateData, String> {
+    let normalized = normalize_zoom(zoom);
+    webview
+        .set_zoom(normalized)
+        .map_err(|e| format!("Failed to set zoom: {e}"))?;
+
+    let mut state = load_state()?;
+    state.zoom = Some(normalized);
     save_state(&state)?;
     Ok(state)
 }
@@ -274,6 +296,17 @@ async fn git_switch_branch(repo_path: String, name: String) -> Result<String, St
 }
 
 #[tauri::command]
+async fn git_delete_branch(
+    repo_path: String,
+    name: String,
+    force: bool,
+) -> Result<DeleteBranchResult, String> {
+    tokio::task::spawn_blocking(move || git::delete_branch(Path::new(&repo_path), &name, force))
+        .await
+        .map_err(|e| format!("Task error: {e}"))?
+}
+
+#[tauri::command]
 async fn git_commits(
     repo_path: String,
     branch: String,
@@ -318,6 +351,7 @@ async fn git_push(
     publish: bool,
     skip_husky: bool,
     force_with_lease: bool,
+    force: Option<bool>,
     account_id: Option<String>,
 ) -> Result<PushResult, String> {
     tokio::task::spawn_blocking(move || {
@@ -326,6 +360,7 @@ async fn git_push(
             publish,
             skip_husky,
             force_with_lease,
+            force.unwrap_or(false),
             account_id,
         )
     })
@@ -592,9 +627,12 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             if let Ok(state) = load_state() {
-                if let Some(theme) = state.theme.as_deref() {
-                    if let Some(win) = app.get_webview_window("main") {
+                if let Some(win) = app.get_webview_window("main") {
+                    if let Some(theme) = state.theme.as_deref() {
                         let _ = win.set_theme(resolve_window_theme(theme));
+                    }
+                    if let Some(zoom) = state.zoom {
+                        let _ = win.set_zoom(normalize_zoom(zoom));
                     }
                 }
             }
@@ -605,6 +643,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_state,
             set_theme,
+            set_zoom,
             add_local_repository,
             remove_repository,
             set_active_repository,
@@ -624,6 +663,7 @@ pub fn run() {
             git_branches,
             git_create_branch,
             git_switch_branch,
+            git_delete_branch,
             git_commits,
             git_commit_diff,
             git_commit,
