@@ -48,6 +48,7 @@
       </div>
 
       <div class="rail-search">
+        <button id="openCreateRepoBtn" class="git-btn" style="width:100%;justify-content:center;margin-bottom:8px">Create New Repository</button>
         <input id="repoFilterInput" class="git-input" style="width:100%" placeholder="Filter repositories..." autocomplete="off" />
       </div>
 
@@ -69,6 +70,7 @@
           <div class="welcome-actions">
             <button id="welcomeAddRepoBtn" class="git-btn">📂 Add Local Repository</button>
             <button id="welcomeCloneBtn" class="git-btn git-btn-primary">⬇ Clone Repository</button>
+            <button id="welcomeCreateRepoBtn" class="git-btn">Create New Repository</button>
             <button id="welcomeAccountsBtn" class="git-btn">👤 GitHub Accounts</button>
           </div>
         </div>
@@ -88,6 +90,7 @@
             <button id="gitRebaseOpenBtn" class="git-btn" title="Rebase current branch">🔀 Rebase</button>
           </div>
           <div class="git-header-right">
+            <button id="publishRepositoryBtn" class="git-btn git-btn-primary" style="display:none">Publish Repository</button>
             <button id="gitFetchBtn" class="git-btn" title="Fetch all remotes">🔄 Fetch</button>
             <button id="gitPullBtn" class="git-btn" title="Pull current branch">⬇️ Pull</button>
             <button id="gitPushHeaderBtn" class="git-btn git-btn-primary" title="Push or Publish branch">⬆️ Push</button>
@@ -205,6 +208,55 @@
         </div>
       </div>
     </main>
+  </div>
+
+  <div id="repositoryModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="repositoryModalTitle">
+    <div class="ghd-dialog">
+      <div class="ghd-dialog-header">
+        <div id="repositoryModalTitle" class="ghd-dialog-title">Publish Repository</div>
+        <button id="repositoryCloseBtn" class="ghd-dialog-close" aria-label="Close">✕</button>
+      </div>
+      <div class="ghd-dialog-body">
+        <div class="form-row">
+          <label for="repositoryAccount">GitHub Account / Owner</label>
+          <select id="repositoryAccount" class="git-select"></select>
+          <button id="repositoryAccountsBtn" class="git-btn">Manage Accounts</button>
+        </div>
+        <div class="form-row">
+          <label for="repositoryName">Repository Name</label>
+          <input id="repositoryName" class="git-input" placeholder="my-repository" maxlength="100" />
+        </div>
+        <div id="repositoryParentRow" class="form-row">
+          <label for="repositoryParent">Create Inside Folder</label>
+          <div style="display:flex;gap:8px">
+            <input id="repositoryParent" class="git-input" style="flex:1" placeholder="/Users/you/Code" />
+            <button id="repositoryBrowseBtn" class="ghd-btn">Choose…</button>
+          </div>
+        </div>
+        <label id="repositoryPublishRow" class="git-checkbox-row">
+          <input id="repositoryPublish" type="checkbox" checked />
+          <span>Publish to GitHub after creating</span>
+        </label>
+        <div id="repositoryRemoteFields">
+          <div class="form-row">
+            <label for="repositoryDescription">Description (optional)</label>
+            <input id="repositoryDescription" class="git-input" />
+          </div>
+          <label class="git-checkbox-row">
+            <input id="repositoryPrivate" type="checkbox" checked />
+            <span>Private repository</span>
+          </label>
+        </div>
+        <p id="repositoryHelp" style="color:var(--muted);font-size:12px"></p>
+        <div id="repositoryStatus" role="status" style="font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere"></div>
+      </div>
+      <div class="ghd-dialog-footer">
+        <div class="ghd-footer-right">
+          <button id="repositoryCancelBtn" class="ghd-btn">Cancel</button>
+          <button id="repositoryConfirmBtn" class="ghd-btn ghd-btn-primary">Publish Repository</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- Multi-Account GitHub Manager Modal -->

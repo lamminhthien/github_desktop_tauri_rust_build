@@ -11,6 +11,8 @@ Dedicated macOS desktop Git client cloned from Git Studio, with standalone repos
   - Bind a specific GitHub account per repository — `clone`, `fetch`, `pull`, and `push` inject an ephemeral `GIT_ASKPASS` helper for that account without modifying global Git config.
   - One-click **Sync Git Identity** to set local `user.name` and `user.email` to match the bound account.
 - **Authenticated Clone**: Browse & search repositories from any signed-in GitHub account (including private repos) or paste a Git URL, pick a local folder, and clone directly.
+- **Publish Repository**: Repositories without an `origin` show **Publish Repository**. Choose a signed-in account, name, description, and visibility (private by default). Publishing creates the GitHub repository, adds `origin`, and pushes the current branch; uncommitted changes stay local. An empty repository can be published before its first commit. If pushing fails, use **Push** to retry.
+- **Create New Repository**: Choose a parent folder and account to create a new repository on `main` with an empty initial commit and the account's Git identity. Publish immediately with **Create & Publish Repository**, or uncheck publishing to keep it local. Your GitHub token must have permission to create repositories.
 - **Full Git Studio Feature Parity**:
   - Changes tab: Stage/unstage files or all, discard changes, unified diff viewer, commit with optional description & Skip Husky (`--no-verify`, `HUSKY=0`), Push / Publish Branch, Fetch, Pull.
   - Branches: Switch branches, create branch from any base, Rebase (start / continue / skip / abort).

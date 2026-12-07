@@ -1711,6 +1711,48 @@ pub fn set_repo_identity(repo_root: &Path, name: &str, email: &str) -> Result<()
     Ok(())
 }
 
+pub fn ensure_no_origin(repo_root: &Path) -> Result<(), String> {
+    let (remotes, _) = run_git(&["remote"], repo_root, &GitRunOptions::default())?;
+    if remotes.lines().any(|name| name.trim() == "origin") {
+        return Err("This repository already has an origin remote. Use Push instead.".to_string());
+    }
+    Ok(())
+}
+
+fn initialize_repository(
+    parent: &Path,
+    name: &str,
+    user: &str,
+    email: &str,
+) -> Result<PathBuf, String> {
+    crate::github::validate_repository_name(name)?;
+    let target = parent.join(name);
+    fs::create_dir(&target).map_err(|e| format!("Cannot create {}: {e}", target.display()))?;
+    run_git(&["init", "-b", "main"], &target, &GitRunOptions::default())?;
+    set_repo_identity(&target, user, email)?;
+    run_git(
+        &["commit", "--allow-empty", "-m", "Initial commit"],
+        &target,
+        &GitRunOptions::default(),
+    )?;
+    Ok(target)
+}
+
+pub fn create_local_repository(
+    parent_dir: &str,
+    name: &str,
+    account_id: &str,
+) -> Result<SavedRepo, String> {
+    let state = load_state()?;
+    let account = state
+        .accounts
+        .iter()
+        .find(|a| a.id == account_id)
+        .ok_or("Select a signed-in GitHub account.")?;
+    let target = initialize_repository(Path::new(parent_dir), name, &account.name, &account.email)?;
+    add_or_update_saved_repo(&target.to_string_lossy(), Some(account_id.to_string()))
+}
+
 /// Clone a repository with optional GitHub account authentication, add it to the store,
 /// and optionally bind the account & local git identity.
 pub fn clone_repository(
@@ -1817,6 +1859,53 @@ pub fn add_or_update_saved_repo(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn new_repository_has_initial_commit_and_preserves_existing_folders() {
+        let parent = std::env::temp_dir().join(format!("git_studio_create_{}", Uuid::new_v4()));
+        fs::create_dir(&parent).unwrap();
+        let repo = initialize_repository(&parent, "new-repo", "Test", "test@example.com").unwrap();
+        let status = get_status(&repo).unwrap();
+        assert_eq!(status.branch, "main");
+        assert_ne!(status.oid, "(initial)");
+        assert!(status.staged.is_empty() && status.unstaged.is_empty());
+        fs::write(repo.join("keep.txt"), "keep").unwrap();
+        assert!(initialize_repository(&parent, "new-repo", "Other", "other@example.com").is_err());
+        assert_eq!(fs::read_to_string(repo.join("keep.txt")).unwrap(), "keep");
+        for invalid in ["", "..", "../escape", "/absolute", "two words"] {
+            assert!(initialize_repository(&parent, invalid, "Test", "test@example.com").is_err());
+        }
+        fs::remove_dir_all(parent).unwrap();
+    }
+
+    #[test]
+    fn publishing_requires_no_origin_and_push_sets_upstream() {
+        let repo = init_temp_repo("main");
+        let remote = repo.join("remote.git");
+        run_git(
+            &["init", "--bare", remote.to_str().unwrap()],
+            &repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        run_git(
+            &["remote", "add", "upstream", remote.to_str().unwrap()],
+            &repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        ensure_no_origin(&repo).unwrap();
+        run_git(
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+            &repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        assert!(ensure_no_origin(&repo).is_err());
+        push_or_publish(&repo, true, false, false, false, None).unwrap();
+        assert_eq!(get_status(&repo).unwrap().upstream, "origin/main");
+        fs::remove_dir_all(repo).unwrap();
+    }
 
     fn init_temp_repo(default_branch: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("git_studio_test_{}", Uuid::new_v4()));

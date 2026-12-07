@@ -161,6 +161,57 @@ async fn clone_repository(
 // ---- GitHub Multi-Account Commands ----
 
 #[tauri::command]
+async fn create_repository(
+    parent_dir: String,
+    name: String,
+    account_id: String,
+) -> Result<SavedRepo, String> {
+    tokio::task::spawn_blocking(move || {
+        git::create_local_repository(&parent_dir, &name, &account_id)
+    })
+    .await
+    .map_err(|e| format!("Create task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn publish_repository(
+    repo_path: String,
+    account_id: String,
+    name: String,
+    description: String,
+    private: bool,
+) -> Result<String, String> {
+    let path = repo_path.clone();
+    tokio::task::spawn_blocking(move || {
+        let root = git::resolve_repo_root(&path)?;
+        git::ensure_no_origin(Path::new(&root))?;
+        let status = git::get_status(Path::new(&root))?;
+        if status.branch.is_empty() || status.branch == "(detached)" {
+            return Err("Switch to a branch before publishing.".to_string());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Publish task failed: {e}"))??;
+
+    let url = github::create_repository(&account_id, name.trim(), &description, private).await?;
+    tokio::task::spawn_blocking(move || {
+        let root = git::resolve_repo_root(&repo_path)?;
+        let path = Path::new(&root);
+        git::run_git(&["remote", "add", "origin", &url], path, &git::GitRunOptions::default())
+            .map_err(|e| format!("GitHub repository created at {url}, but adding origin failed: {e}"))?;
+        git::add_or_update_saved_repo(&root, Some(account_id.clone()))
+            .map_err(|e| format!("Origin added at {url}, but saving the account failed: {e}"))?;
+        if git::get_status(path)?.oid == "(initial)" {
+            return Ok("Repository published. Commit your changes, then Push to upload them.".to_string());
+        }
+        git::push_or_publish(path, true, false, false, false, Some(account_id))
+            .map_err(|e| format!("GitHub repository created and origin added at {url}, but push failed. Use Push to retry: {e}"))?;
+        Ok("Repository published to GitHub.".to_string())
+    }).await.map_err(|e| format!("Publish task failed: {e}"))?
+}
+
+#[tauri::command]
 async fn github_login_pat(host: String, token: String) -> Result<GitHubAccount, String> {
     github::login_with_pat(host, token).await
 }
@@ -649,6 +700,8 @@ pub fn run() {
             set_active_repository,
             bind_repo_account,
             clone_repository,
+            create_repository,
+            publish_repository,
             github_login_pat,
             github_start_device_flow,
             github_poll_device_flow,
