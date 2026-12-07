@@ -4,6 +4,19 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Git Studio</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('git-studio-theme') || 'dark';
+        var resolved = saved === 'system'
+          ? (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+          : saved;
+        document.documentElement.dataset.theme = resolved;
+      } catch (e) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -15,9 +28,14 @@
           <span class="rail-logo">🌿</span>
           <span>Git Studio</span>
         </div>
-        <button id="openAccountsBtn" class="git-btn git-btn-sm" title="Manage GitHub Accounts">
-          👤 <span id="accountsCountBadge">Accounts</span>
-        </button>
+        <div class="rail-header-actions">
+          <button id="openThemeModalBtn" class="git-btn git-btn-sm" title="Change Theme (GitHub Color Schemes)" aria-label="Change Theme">
+            <span id="themeBtnIcon">🌙</span>
+          </button>
+          <button id="openAccountsBtn" class="git-btn git-btn-sm" title="Manage GitHub Accounts">
+            👤 <span id="accountsCountBadge">Accounts</span>
+          </button>
+        </div>
       </div>
 
       <div class="rail-actions">
@@ -129,7 +147,7 @@
 
         <div id="gitTabHistory" class="git-workspace" style="display:none">
           <div class="git-sidebar">
-            <div style="padding:8px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px;background:#16161a">
+            <div class="git-sidebar-toolbar">
               <div style="display:flex;gap:6px;align-items:center">
                 <select id="gitHistoryBranchSelect" class="git-select" style="flex:1" title="View commits from branch"></select>
                 <button id="gitToggleSquashBtn" class="git-btn git-btn-sm" title="Squash last N commits">🗜️ Squash</button>
@@ -161,7 +179,7 @@
 
         <div id="gitTabStashes" class="git-workspace" style="display:none">
           <div class="git-sidebar">
-            <div style="padding:8px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:6px;background:#16161a">
+            <div class="git-sidebar-toolbar">
               <input id="gitStashMessage" class="git-input" placeholder="Stash message (optional)" />
               <label class="git-checkbox-row">
                 <input id="gitStashUntracked" type="checkbox" checked />
@@ -189,7 +207,7 @@
       </div>
       <div class="ghd-dialog-body">
         <div class="acct-toolbar">
-          <span style="color:#8b949e;font-size:12px">Tokens are stored securely in macOS Keychain and injected per repository.</span>
+          <span style="color:var(--muted);font-size:12px">Tokens are stored securely in macOS Keychain and injected per repository.</span>
           <button id="importGhCliBtn" class="ghd-btn ghd-btn-sm">⚡ Import from gh CLI</button>
         </div>
 
@@ -227,9 +245,9 @@
               <input id="oauthClientIdInput" class="git-input" placeholder="Ov23li..." />
             </div>
             <div id="oauthDeviceBox" class="oauth-device-box" style="display:none">
-              <div style="font-size:12px;color:#8b949e">Enter this code on GitHub in your browser:</div>
+              <div style="font-size:12px;color:var(--muted)">Enter this code on GitHub in your browser:</div>
               <div id="oauthUserCode" class="oauth-code">----</div>
-              <div id="oauthPollStatus" style="font-size:12px;color:#79c0ff">Waiting for authorization...</div>
+              <div id="oauthPollStatus" style="font-size:12px;color:var(--accent-fg-strong)">Waiting for authorization...</div>
               <div style="display:flex;gap:8px;justify-content:center;margin-top:6px">
                 <button id="oauthCopyCodeBtn" class="ghd-btn ghd-btn-sm">📋 Copy Code</button>
                 <button id="oauthOpenBrowserBtn" class="ghd-btn ghd-btn-primary ghd-btn-sm">🌐 Open GitHub</button>
@@ -304,7 +322,7 @@
         </label>
       </div>
       <div class="ghd-dialog-footer">
-        <span id="cloneStatusText" style="font-size:12px;color:#8b949e"></span>
+        <span id="cloneStatusText" style="font-size:12px;color:var(--muted)"></span>
         <div class="ghd-footer-right">
           <button id="cloneCancelBtn" class="ghd-btn">Cancel</button>
           <button id="cloneConfirmBtn" class="ghd-btn ghd-btn-primary">⬇ Clone Repository</button>
@@ -346,7 +364,7 @@
         <button id="gitConflictModalCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
       </div>
       <div class="ghd-dialog-body">
-        <div id="gitConflictIntro" style="font-size:12.5px;color:#8b949e">
+        <div id="gitConflictIntro" style="font-size:12.5px;color:var(--muted)">
           Open the conflicted files in VS Code or resolve them inline below, then continue.
         </div>
         <div id="gitConflictSummaryBar" class="ghd-conflict-summary unresolved">
@@ -399,6 +417,28 @@
         <div class="ghd-footer-right">
           <button id="gitHistActionCancelBtn" class="ghd-btn">Cancel</button>
           <button id="gitHistActionConfirmBtn" class="ghd-btn ghd-btn-primary">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Appearance / Theme Modal -->
+  <div id="themeModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="themeModalTitle">
+    <div class="ghd-dialog wide">
+      <div class="ghd-dialog-header">
+        <div id="themeModalTitle" class="ghd-dialog-title">🎨 Appearance &amp; Theme</div>
+        <button id="themeModalCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
+      </div>
+      <div class="ghd-dialog-body">
+        <div class="theme-intro">
+          Choose how Git Studio looks using GitHub Primer color schemes, or sync automatically with your macOS appearance.
+        </div>
+        <div id="themeGrid" class="theme-grid" role="radiogroup" aria-label="Theme selection"></div>
+      </div>
+      <div class="ghd-dialog-footer">
+        <span id="themeActiveSummary" style="font-size:12px;color:var(--muted)"></span>
+        <div class="ghd-footer-right">
+          <button id="themeDoneBtn" class="ghd-btn ghd-btn-primary">Done</button>
         </div>
       </div>
     </div>

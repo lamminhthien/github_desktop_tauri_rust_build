@@ -52,7 +52,69 @@ const appState = {
   defaultAccountId: null,
   oauthClientId: '',
   repoFilter: '',
+  theme: localStorage.getItem('git-studio-theme') || 'dark',
 };
+
+const GITHUB_THEMES = [
+  {
+    id: 'system',
+    name: 'System (Auto)',
+    subtitle: 'Syncs with macOS Light / Dark',
+    icon: '🌗',
+    split: true,
+    lightPreview: { rail: '#eff2f5', canvas: '#ffffff', accent: '#0969da', add: '#dafbe1', del: '#ffebe9' },
+    darkPreview: { rail: '#010409', canvas: '#0d1117', accent: '#1f6feb', add: '#238636', del: '#f85149' },
+  },
+  {
+    id: 'dark',
+    name: 'GitHub Dark',
+    subtitle: 'Default dark theme',
+    icon: '🌙',
+    preview: { rail: '#010409', canvas: '#0d1117', bar: '#30363d', accent: '#1f6feb', add: '#2ea043', del: '#f85149' },
+  },
+  {
+    id: 'light',
+    name: 'GitHub Light',
+    subtitle: 'Default light theme',
+    icon: '☀️',
+    preview: { rail: '#eff2f5', canvas: '#ffffff', bar: '#d0d7de', accent: '#0969da', add: '#1f883d', del: '#cf222e' },
+  },
+  {
+    id: 'dark-dimmed',
+    name: 'GitHub Dark Dimmed',
+    subtitle: 'Softer slate dark theme',
+    icon: '🌆',
+    preview: { rail: '#1c2128', canvas: '#22272e', bar: '#444c56', accent: '#316dca', add: '#46954a', del: '#e5534b' },
+  },
+  {
+    id: 'dark-high-contrast',
+    name: 'Dark High Contrast',
+    subtitle: 'Crisp high-contrast dark',
+    icon: '🌑',
+    preview: { rail: '#010409', canvas: '#0a0c10', bar: '#7a828e', accent: '#409eff', add: '#26cd4d', del: '#ff6b69' },
+  },
+  {
+    id: 'light-high-contrast',
+    name: 'Light High Contrast',
+    subtitle: 'Crisp high-contrast light',
+    icon: '🔆',
+    preview: { rail: '#e7ecf0', canvas: '#ffffff', bar: '#20252c', accent: '#0349b4', add: '#055d20', del: '#a0111f' },
+  },
+  {
+    id: 'dark-colorblind',
+    name: 'Dark Colorblind',
+    subtitle: 'Protanopia & Deuteranopia',
+    icon: '👁️',
+    preview: { rail: '#010409', canvas: '#0d1117', bar: '#30363d', accent: '#1f6feb', add: '#58a6ff', del: '#ec775c' },
+  },
+  {
+    id: 'light-colorblind',
+    name: 'Light Colorblind',
+    subtitle: 'Protanopia & Deuteranopia',
+    icon: '👁️',
+    preview: { rail: '#eff2f5', canvas: '#ffffff', bar: '#d0d7de', accent: '#0969da', add: '#0969da', del: '#bc4c00' },
+  },
+];
 
 const gitState = {
   repoRoot: '',
@@ -259,7 +321,157 @@ const el = {
   histActionFields: document.getElementById('gitHistActionFields'),
   histActionCancelBtn: document.getElementById('gitHistActionCancelBtn'),
   histActionConfirmBtn: document.getElementById('gitHistActionConfirmBtn'),
+
+  // Theme / Appearance modal
+  openThemeModalBtn: document.getElementById('openThemeModalBtn'),
+  themeBtnIcon: document.getElementById('themeBtnIcon'),
+  themeModal: document.getElementById('themeModal'),
+  themeModalCloseBtn: document.getElementById('themeModalCloseBtn'),
+  themeDoneBtn: document.getElementById('themeDoneBtn'),
+  themeGrid: document.getElementById('themeGrid'),
+  themeActiveSummary: document.getElementById('themeActiveSummary'),
 };
+
+// ---- Theme Management (GitHub Primer Color Schemes) ----
+const systemColorSchemeMedia = window.matchMedia
+  ? window.matchMedia('(prefers-color-scheme: light)')
+  : null;
+
+function resolveEffectiveTheme(themeId) {
+  if (themeId === 'system') {
+    return systemColorSchemeMedia && systemColorSchemeMedia.matches ? 'light' : 'dark';
+  }
+  const exists = GITHUB_THEMES.some((t) => t.id === themeId);
+  return exists ? themeId : 'dark';
+}
+
+function getThemeMeta(themeId) {
+  return GITHUB_THEMES.find((t) => t.id === themeId) || GITHUB_THEMES[1];
+}
+
+function applyTheme(themeId, { persist = false } = {}) {
+  const normalized = GITHUB_THEMES.some((t) => t.id === themeId) ? themeId : 'dark';
+  appState.theme = normalized;
+  const effective = resolveEffectiveTheme(normalized);
+  document.documentElement.dataset.theme = effective;
+
+  try {
+    localStorage.setItem('git-studio-theme', normalized);
+  } catch {}
+
+  const meta = getThemeMeta(normalized);
+  if (el.themeBtnIcon) {
+    el.themeBtnIcon.textContent = meta.icon;
+  }
+  if (el.openThemeModalBtn) {
+    el.openThemeModalBtn.title = `Theme: ${meta.name} (Click to change)`;
+  }
+  if (el.themeActiveSummary) {
+    el.themeActiveSummary.textContent =
+      normalized === 'system'
+        ? `Active: System (${effective === 'light' ? 'GitHub Light' : 'GitHub Dark'})`
+        : `Active: ${meta.name}`;
+  }
+  if (el.themeModal && el.themeModal.classList.contains('open')) {
+    renderThemeGrid();
+  }
+
+  if (persist) {
+    invoke('set_theme', { theme: normalized }).catch(() => {});
+  }
+}
+
+function renderThemeGrid() {
+  if (!el.themeGrid) return;
+  el.themeGrid.innerHTML = '';
+  GITHUB_THEMES.forEach((t) => {
+    const isActive = appState.theme === t.id;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'theme-card' + (isActive ? ' active' : '');
+    card.setAttribute('role', 'radio');
+    card.setAttribute('aria-checked', isActive ? 'true' : 'false');
+
+    let previewHtml = '';
+    if (t.split) {
+      const lp = t.lightPreview;
+      const dp = t.darkPreview;
+      previewHtml =
+        '<div class="theme-preview">' +
+          '<div class="theme-preview-split">' +
+            '<div class="theme-preview-half" style="background:' + lp.canvas + ';border-right:1px solid #8b949e55">' +
+              '<div class="theme-preview-bar" style="width:70%;background:' + lp.accent + '"></div>' +
+              '<div class="theme-preview-line" style="width:90%;background:' + lp.add + '"></div>' +
+              '<div class="theme-preview-line" style="width:75%;background:' + lp.del + '"></div>' +
+              '<div class="theme-preview-bar" style="width:55%;background:' + lp.rail + '"></div>' +
+            '</div>' +
+            '<div class="theme-preview-half" style="background:' + dp.canvas + '">' +
+              '<div class="theme-preview-bar" style="width:70%;background:' + dp.accent + '"></div>' +
+              '<div class="theme-preview-line" style="width:90%;background:' + dp.add + ';opacity:0.65"></div>' +
+              '<div class="theme-preview-line" style="width:75%;background:' + dp.del + ';opacity:0.65"></div>' +
+              '<div class="theme-preview-bar" style="width:55%;background:' + dp.rail + '"></div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+    } else {
+      const p = t.preview;
+      previewHtml =
+        '<div class="theme-preview" style="background:' + p.canvas + '">' +
+          '<div class="theme-preview-rail" style="background:' + p.rail + '">' +
+            '<div class="theme-preview-bar" style="width:85%;background:' + p.accent + '"></div>' +
+            '<div class="theme-preview-bar" style="width:70%;background:' + p.bar + '"></div>' +
+            '<div class="theme-preview-bar" style="width:90%;background:' + p.bar + '"></div>' +
+            '<div class="theme-preview-bar" style="width:60%;background:' + p.bar + '"></div>' +
+          '</div>' +
+          '<div class="theme-preview-main">' +
+            '<div class="theme-preview-bar" style="width:48%;background:' + p.accent + '"></div>' +
+            '<div class="theme-preview-line" style="width:88%;background:' + p.add + ';opacity:0.75"></div>' +
+            '<div class="theme-preview-line" style="width:72%;background:' + p.del + ';opacity:0.75"></div>' +
+            '<div class="theme-preview-bar" style="width:64%;background:' + p.bar + '"></div>' +
+          '</div>' +
+        '</div>';
+    }
+
+    card.innerHTML =
+      previewHtml +
+      '<div class="theme-card-meta">' +
+        '<div>' +
+          '<div class="theme-card-name">' + escapeHtml(t.name) + '</div>' +
+          '<div class="theme-card-sub">' + escapeHtml(t.subtitle) + '</div>' +
+        '</div>' +
+        '<span class="theme-card-check">✓</span>' +
+      '</div>';
+
+    card.onclick = () => {
+      applyTheme(t.id, { persist: true });
+      showToast(`Theme switched to ${t.name}`);
+    };
+    el.themeGrid.appendChild(card);
+  });
+}
+
+function openThemeModal() {
+  renderThemeGrid();
+  applyTheme(appState.theme, { persist: false });
+  el.themeModal.classList.add('open');
+}
+
+function closeThemeModal() {
+  el.themeModal.classList.remove('open');
+}
+
+if (systemColorSchemeMedia) {
+  const onSystemSchemeChange = () => {
+    if (appState.theme === 'system') {
+      applyTheme('system', { persist: false });
+    }
+  };
+  if (systemColorSchemeMedia.addEventListener) {
+    systemColorSchemeMedia.addEventListener('change', onSystemSchemeChange);
+  } else if (systemColorSchemeMedia.addListener) {
+    systemColorSchemeMedia.addListener(onSystemSchemeChange);
+  }
+}
 
 // ---- App State Sync & Rail Rendering ----
 function applyAppState(data) {
@@ -268,6 +480,11 @@ function applyAppState(data) {
   appState.activeRepoId = data.activeRepoId || null;
   appState.defaultAccountId = data.defaultAccountId || null;
   appState.oauthClientId = data.oauthClientId || '';
+  if (data.theme) {
+    applyTheme(data.theme, { persist: false });
+  } else {
+    applyTheme(appState.theme, { persist: false });
+  }
   if (appState.oauthClientId && !el.oauthClientIdInput.value) {
     el.oauthClientIdInput.value = appState.oauthClientId;
   }
@@ -406,9 +623,9 @@ function renderAccountsList() {
             '<strong>@' + escapeHtml(acct.login) + '</strong>' +
             '<span class="ghd-branch-pill">' + escapeHtml(acct.host) + '</span>' +
             '<span class="ghd-branch-pill">' + escapeHtml(acct.authMethod) + '</span>' +
-            (isDefault ? '<span class="ghd-branch-pill" style="color:#3fb950;border-color:#2ea043">default</span>' : '') +
+            (isDefault ? '<span class="ghd-branch-pill default-pill">default</span>' : '') +
           '</div>' +
-          '<div style="font-size:11.5px;color:#8b949e">' + escapeHtml(acct.name) + ' &lt;' + escapeHtml(acct.email) + '&gt;</div>' +
+          '<div style="font-size:11.5px;color:var(--muted)">' + escapeHtml(acct.name) + ' &lt;' + escapeHtml(acct.email) + '&gt;</div>' +
         '</div>' +
       '</div>' +
       '<div style="display:flex;gap:6px;flex-shrink:0">' +
@@ -510,7 +727,7 @@ async function loadCloneGithubRepos() {
     gitState.cloneModal.remoteRepos = repos || [];
     renderCloneGithubRepoList();
   } catch (err) {
-    el.cloneGithubRepoList.innerHTML = '<div class="git-empty" style="color:#fca5a5">' + escapeHtml(parseRustError(err).message) + '</div>';
+    el.cloneGithubRepoList.innerHTML = '<div class="git-empty error">' + escapeHtml(parseRustError(err).message) + '</div>';
   }
 }
 
@@ -1090,7 +1307,7 @@ async function selectChangedFile(filePath, staged, untracked) {
     });
     renderUnifiedDiff(el.changesDiffBody, diff);
   } catch (err) {
-    el.changesDiffBody.innerHTML = '<div class="git-empty" style="color:#fca5a5">' + escapeHtml(parseRustError(err).message) + '</div>';
+    el.changesDiffBody.innerHTML = '<div class="git-empty error">' + escapeHtml(parseRustError(err).message) + '</div>';
   }
 }
 
@@ -1811,7 +2028,7 @@ function openResetToCommitModal(commit) {
         '<label class="git-reset-option danger">' +
           '<input type="radio" name="histResetMode" value="hard" />' +
           '<div>' +
-            '<div class="git-reset-option-title" style="color:#ff7b72">Hard (<code>--hard</code>)</div>' +
+            '<div class="git-reset-option-title danger">Hard (<code>--hard</code>)</div>' +
             '<div class="git-reset-option-desc">Move HEAD to this commit and permanently discard all tracked changes after it.</div>' +
           '</div>' +
         '</label>' +
@@ -1998,7 +2215,7 @@ async function selectCommit(commit) {
     }
   } catch (err) {
     if (gitState.selectedCommitSha !== commit.sha) return;
-    el.historyDiffBody.innerHTML = '<div class="git-empty" style="color:#fca5a5">' + escapeHtml(parseRustError(err).message) + '</div>';
+    el.historyDiffBody.innerHTML = '<div class="git-empty error">' + escapeHtml(parseRustError(err).message) + '</div>';
   }
 }
 
@@ -2366,7 +2583,7 @@ async function selectStash(ref) {
     const diff = await invoke('git_stash_diff', { repoPath: gitState.repoRoot, stashRef: ref });
     renderUnifiedDiff(el.stashDiffBody, diff);
   } catch (err) {
-    el.stashDiffBody.innerHTML = '<div class="git-empty" style="color:#fca5a5">' + escapeHtml(parseRustError(err).message) + '</div>';
+    el.stashDiffBody.innerHTML = '<div class="git-empty error">' + escapeHtml(parseRustError(err).message) + '</div>';
   }
 }
 
@@ -2907,6 +3124,12 @@ window.addEventListener('blur', closeCommitContextMenu);
 window.addEventListener('resize', closeCommitContextMenu);
 el.commitsList.addEventListener('scroll', closeCommitContextMenu);
 
+// Theme modal events
+el.openThemeModalBtn.onclick = openThemeModal;
+el.themeModalCloseBtn.onclick = closeThemeModal;
+el.themeDoneBtn.onclick = closeThemeModal;
+el.themeModal.onclick = (e) => { if (e.target === el.themeModal) closeThemeModal(); };
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (el.commitContextMenu.classList.contains('open')) closeCommitContextMenu();
@@ -2915,10 +3138,12 @@ document.addEventListener('keydown', (e) => {
     else if (gitState.conflictModal.open) closeConflictModal();
     else if (gitState.cloneModal.open) closeCloneModal();
     else if (el.accountsModal.classList.contains('open')) closeAccountsModal();
+    else if (el.themeModal.classList.contains('open')) closeThemeModal();
   }
 });
 
 // ---- Boot ----
+applyTheme(appState.theme, { persist: false });
 (async function init() {
   try {
     const state = await invoke('get_app_state');

@@ -11,6 +11,44 @@ use github::{DeviceFlowPollResult, DeviceFlowStart, RemoteRepo};
 use serde::Serialize;
 use std::path::Path;
 use store::{load_state, now_iso, save_state, AppStateData, GitHubAccount, SavedRepo};
+use tauri::Manager;
+
+fn resolve_window_theme(theme: &str) -> Option<tauri::Theme> {
+    match theme {
+        "light" | "light-high-contrast" | "light-colorblind" => Some(tauri::Theme::Light),
+        "dark" | "dark-dimmed" | "dark-high-contrast" | "dark-colorblind" => {
+            Some(tauri::Theme::Dark)
+        }
+        _ => None, // "system" -> follow macOS appearance
+    }
+}
+
+#[tauri::command]
+fn set_theme(window: tauri::Window, theme: String) -> Result<AppStateData, String> {
+    let valid = matches!(
+        theme.as_str(),
+        "system"
+            | "dark"
+            | "light"
+            | "dark-dimmed"
+            | "dark-high-contrast"
+            | "light-high-contrast"
+            | "dark-colorblind"
+            | "light-colorblind"
+    );
+    let normalized = if valid {
+        theme
+    } else {
+        "dark".to_string()
+    };
+
+    let _ = window.set_theme(resolve_window_theme(&normalized));
+
+    let mut state = load_state()?;
+    state.theme = Some(normalized);
+    save_state(&state)?;
+    Ok(state)
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -549,10 +587,21 @@ fn get_default_clone_dir() -> String {
 pub fn run() {
     let _ = std::marker::PhantomData::<BranchInfo>;
     tauri::Builder::default()
+        .setup(|app| {
+            if let Ok(state) = load_state() {
+                if let Some(theme) = state.theme.as_deref() {
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.set_theme(resolve_window_theme(theme));
+                    }
+                }
+            }
+            Ok(())
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             get_app_state,
+            set_theme,
             add_local_repository,
             remove_repository,
             set_active_repository,
