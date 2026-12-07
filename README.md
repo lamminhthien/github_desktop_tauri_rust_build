@@ -26,8 +26,30 @@ Dedicated macOS desktop Git client cloned from Git Studio, with standalone repos
 cd dedicated-mac-app/git-studio-mac/src-tauri
 cargo run
 
-# Or package a macOS .app / .dmg bundle with Tauri CLI
+# Or package bundles with Tauri CLI
 cd dedicated-mac-app/git-studio-mac
 npm install
 npm run build
+```
+
+### Platform & Architecture Build Commands
+
+Make sure the required Rust target is installed first via `rustup target add <target>` (Tauri bundles are best built on their native host OS or a CI matrix):
+
+```bash
+# macOS
+npm run build:macos:x86        # x86_64-apple-darwin
+npm run build:macos:arm64      # aarch64-apple-darwin
+npm run build:macos:universal  # universal-apple-darwin
+npm run build:macos            # x86 + arm64
+
+# Linux
+npm run build:linux:x86        # x86_64-unknown-linux-gnu
+npm run build:linux:arm64      # aarch64-unknown-linux-gnu
+npm run build:linux            # x86 + arm64
+
+# Windows
+npm run build:windows:x86      # x86_64-pc-windows-msvc
+npm run build:windows:arm64    # aarch64-pc-windows-msvc
+npm run build:windows          # x86 + arm64
 ```
