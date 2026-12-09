@@ -859,7 +859,6 @@ pub fn push_or_publish(
     publish: bool,
     skip_husky: bool,
     force_with_lease: bool,
-    force: bool,
     account_id: Option<String>,
 ) -> Result<PushResult, String> {
     let status = get_status(repo_root)?;
@@ -867,21 +866,43 @@ pub fn push_or_publish(
         return Err("Cannot push from a detached HEAD. Please switch to a branch first.".to_string());
     }
     let should_publish = publish || status.upstream.is_empty();
-    let mut args = vec!["push"];
-    if should_publish {
-        args.push("-u");
-        args.push("origin");
-        args.push(&status.branch);
-    }
-    if force {
-        args.push("--force");
-    } else if force_with_lease {
-        args.push("--force-with-lease");
+    let mut args = vec!["push".to_string()];
+    if force_with_lease {
+        let (remote_name, remote_branch) = if status.upstream.is_empty() {
+            ("origin", status.branch.as_str())
+        } else {
+            status
+                .upstream
+                .split_once('/')
+                .filter(|(name, branch)| !name.is_empty() && !branch.is_empty())
+                .ok_or_else(|| format!("Invalid configured upstream: {}", status.upstream))?
+        };
+        let remote_ref = format!("refs/heads/{remote_branch}");
+        let lease = if status.upstream.is_empty() {
+            format!("--force-with-lease={remote_ref}:")
+        } else {
+            format!("--force-with-lease={remote_ref}")
+        };
+        let local_ref = format!("refs/heads/{}", status.branch);
+        let refspec = format!("{local_ref}:{remote_ref}");
+        args.push(lease);
+        if should_publish {
+            args.push("-u".to_string());
+        }
+        args.push(remote_name.to_string());
+        args.push(refspec);
+    } else {
+        if should_publish {
+            args.push("-u".to_string());
+            args.push("origin".to_string());
+            args.push(status.branch.clone());
+        }
     }
     if skip_husky {
-        args.push("--no-verify");
+        args.push("--no-verify".to_string());
     }
 
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let (stdout, stderr) = run_git(
         &args,
         repo_root,
@@ -1107,14 +1128,46 @@ fn count_conflict_markers(text: &str) -> usize {
         .count()
 }
 
+fn ensure_conflict_markers_cleared(repo_root: &Path, file_path: &str) -> Result<(), String> {
+    let resolved = resolve_safe_path(repo_root, file_path)?;
+    let metadata = match fs::metadata(&resolved) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Failed to inspect conflicted file: {error}")),
+    };
+    if metadata.len() > 512 * 1024 {
+        return Err(
+            "Marker check is unavailable for files larger than 512 KiB. Review the file and explicitly confirm marking it resolved."
+                .to_string(),
+        );
+    }
+    let bytes = fs::read(&resolved).map_err(|e| format!("Failed to inspect conflicted file: {e}"))?;
+    if bytes.contains(&0) {
+        return Err(
+            "Marker check is unavailable for binary files. Choose a side or explicitly confirm marking it resolved."
+                .to_string(),
+        );
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| "Marker check is unavailable for non-UTF-8 files. Review and explicitly confirm.".to_string())?;
+    let marker_count = count_conflict_markers(&text);
+    if marker_count > 0 {
+        return Err(format!(
+            "{marker_count} conflict marker block(s) remain. Resolve them or explicitly confirm marking the file resolved."
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictFileInfo {
     pub path: String,
     pub status: String,
-    pub marker_count: usize,
+    pub marker_count: Option<usize>,
     pub binary: bool,
     pub missing: bool,
+    pub large: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1142,24 +1195,28 @@ pub fn get_conflict_files(repo_root: &Path) -> Result<ConflictsResult, String> {
 
     let mut files = Vec::new();
     for item in &status.conflicts {
-        let mut marker_count = 0;
+        let mut marker_count = None;
         let mut binary = false;
         let mut missing = false;
-        if let Ok(resolved) = resolve_safe_path(repo_root, &item.path) {
-            match fs::metadata(&resolved) {
-                Ok(meta) => {
-                    if meta.len() <= 512 * 1024 {
-                        if let Ok(bytes) = fs::read(&resolved) {
-                            if bytes.contains(&0) {
-                                binary = true;
-                            } else {
-                                let text = String::from_utf8_lossy(&bytes);
-                                marker_count = count_conflict_markers(&text);
-                            }
-                        }
-                    }
+        let mut large = false;
+        let resolved = resolve_safe_path(repo_root, &item.path)?;
+        match fs::metadata(&resolved) {
+            Ok(meta) if meta.len() > 512 * 1024 => large = true,
+            Ok(_) => {
+                let bytes = fs::read(&resolved)
+                    .map_err(|e| format!("Failed to inspect conflicted file {}: {e}", item.path))?;
+                if bytes.contains(&0) {
+                    binary = true;
+                } else if let Ok(text) = String::from_utf8(bytes) {
+                    marker_count = Some(count_conflict_markers(&text));
                 }
-                Err(_) => missing = true,
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => missing = true,
+            Err(error) => {
+                return Err(format!(
+                    "Failed to inspect conflicted file {}: {error}",
+                    item.path
+                ))
             }
         }
         files.push(ConflictFileInfo {
@@ -1168,6 +1225,7 @@ pub fn get_conflict_files(repo_root: &Path) -> Result<ConflictsResult, String> {
             marker_count,
             binary,
             missing,
+            large,
         });
     }
 
@@ -1197,7 +1255,8 @@ pub fn get_conflict_file_content(repo_root: &Path, file_path: &str) -> Result<Co
     if bytes.contains(&0) {
         return Err("Binary file cannot be edited inline. Use Current/Incoming or open in VS Code.".to_string());
     }
-    let content = String::from_utf8_lossy(&bytes).to_string();
+    let content = String::from_utf8(bytes)
+        .map_err(|_| "Conflicted file is not valid UTF-8 and cannot be edited inline.".to_string())?;
     let marker_count = count_conflict_markers(&content);
     Ok(ConflictFileContent {
         file_path: file_path.to_string(),
@@ -1223,9 +1282,19 @@ pub fn resolve_conflict_file(
             run_git(&["add", "--", file_path], repo_root, &GitRunOptions::default())?;
         }
         "mark-resolved" => {
+            ensure_conflict_markers_cleared(repo_root, file_path)?;
             run_git(&["add", "-A", "--", file_path], repo_root, &GitRunOptions::default())?;
         }
-        "content" => {
+        "mark-resolved-allow-markers" => {
+            run_git(&["add", "-A", "--", file_path], repo_root, &GitRunOptions::default())?;
+        }
+        "content" | "content-allow-markers" => {
+            let marker_count = count_conflict_markers(content);
+            if strategy == "content" && marker_count > 0 {
+                return Err(format!(
+                    "{marker_count} conflict marker block(s) remain. Review the content or explicitly confirm saving it with markers."
+                ));
+            }
             fs::write(&resolved, content).map_err(|e| format!("Failed to write file: {e}"))?;
             run_git(&["add", "--", file_path], repo_root, &GitRunOptions::default())?;
         }
@@ -1251,9 +1320,51 @@ pub fn squash_commits(
     if !porcelain.trim().is_empty() {
         return Err("Working tree has uncommitted changes. Please commit or stash them before squashing.".to_string());
     }
-    let target = format!("HEAD~{count}");
-    run_git(&["reset", "--soft", &target], repo_root, &GitRunOptions::default())?;
-    let mut args = vec!["commit", "-m", clean_msg];
+
+    let (head_out, _) = run_git(&["rev-parse", "HEAD"], repo_root, &GitRunOptions::default())?;
+    let original_head = head_out.trim().to_string();
+    let (ref_out, _) = run_git(
+        &["rev-parse", "--symbolic-full-name", "HEAD"],
+        repo_root,
+        &GitRunOptions::default(),
+    )?;
+    let head_ref = ref_out.trim().to_string();
+    let workspace = create_squash_workspace(repo_root, &original_head)?;
+    let recovery_path = workspace.to_string_lossy().to_string();
+
+    let squash_result = (|| {
+        let target = format!("HEAD~{count}");
+        run_git(
+            &["reset", "--soft", &target],
+            &workspace,
+            &GitRunOptions::default(),
+        )?;
+        create_squash_commit(&workspace, clean_msg, "", skip_husky)
+    })();
+
+    let output = match squash_result {
+        Ok(output) => output,
+        Err(error) => {
+            return Err(format!(
+                "{error}\nThe squash did not update the original branch. The recovery workspace was retained at: {recovery_path}"
+            ));
+        }
+    };
+
+    finish_squash_workspace(repo_root, &workspace, &head_ref, &original_head, &output)
+}
+
+fn create_squash_commit(
+    repo_root: &Path,
+    message: &str,
+    description: &str,
+    skip_husky: bool,
+) -> Result<String, String> {
+    let mut args = vec!["commit", "-m", message];
+    if !description.trim().is_empty() {
+        args.push("-m");
+        args.push(description.trim());
+    }
     if skip_husky {
         args.push("--no-verify");
     }
@@ -1266,6 +1377,60 @@ pub fn squash_commits(
         },
     )?;
     Ok(stdout.trim().to_string())
+}
+
+fn create_squash_workspace(repo_root: &Path, head: &str) -> Result<PathBuf, String> {
+    let workspace = std::env::temp_dir().join(format!("git-studio-squash-{}", Uuid::new_v4()));
+    let workspace_arg = workspace
+        .to_str()
+        .ok_or_else(|| "Temporary squash workspace path is not valid UTF-8.".to_string())?;
+    run_git(
+        &["worktree", "add", "--detach", workspace_arg, head],
+        repo_root,
+        &GitRunOptions::default(),
+    )?;
+    Ok(workspace)
+}
+
+fn finish_squash_workspace(
+    repo_root: &Path,
+    workspace: &Path,
+    head_ref: &str,
+    original_head: &str,
+    commit_output: &str,
+) -> Result<String, String> {
+    let (new_head, _) = run_git(&["rev-parse", "HEAD"], workspace, &GitRunOptions::default())
+        .map_err(|error| {
+            format!(
+                "{error}\nThe squash did not update the original branch. The recovery workspace was retained at: {}",
+                workspace.display()
+            )
+        })?;
+    let new_head = new_head.trim();
+    run_git(
+        &["update-ref", head_ref, new_head, original_head],
+        repo_root,
+        &GitRunOptions::default(),
+    )
+    .map_err(|error| {
+        format!(
+            "Squash completed in the recovery workspace, but the original branch changed concurrently and was not updated: {error}\nRecovery workspace retained at: {}",
+            workspace.display()
+        )
+    })?;
+
+    let workspace_arg = workspace.to_string_lossy().to_string();
+    match run_git(
+        &["worktree", "remove", &workspace_arg],
+        repo_root,
+        &GitRunOptions::default(),
+    ) {
+        Ok(_) => Ok(commit_output.to_string()),
+        Err(error) => Ok(format!(
+            "{commit_output}\nSquash succeeded, but the recovery workspace could not be removed: {error}\nInspect or remove it at: {}",
+            workspace.display()
+        )),
+    }
 }
 
 pub fn rebase_branch(
@@ -1546,6 +1711,15 @@ pub fn squash_selected_commits(
     let (head_out, _) = run_git(&["rev-parse", "HEAD"], repo_root, &GitRunOptions::default())
         .map_err(GitErrorPayload::plain)?;
     let head_sha = head_out.trim().to_string();
+    let (ref_out, _) = run_git(
+        &["rev-parse", "--symbolic-full-name", "HEAD"],
+        repo_root,
+        &GitRunOptions::default(),
+    )
+    .map_err(GitErrorPayload::plain)?;
+    let head_ref = ref_out.trim().to_string();
+    let workspace =
+        create_squash_workspace(repo_root, &head_sha).map_err(GitErrorPayload::plain)?;
 
     let oldest = &clean_shas[0];
     let newest = &clean_shas[clean_shas.len() - 1];
@@ -1553,7 +1727,7 @@ pub fn squash_selected_commits(
     // Check if oldest has a parent
     let oldest_parent = run_git(
         &["rev-parse", "--verify", &format!("{oldest}^")],
-        repo_root,
+        &workspace,
         &GitRunOptions::default(),
     )
     .ok()
@@ -1568,7 +1742,7 @@ pub fn squash_selected_commits(
         };
         let (rev_out, _) = run_git(
             &["rev-list", "--reverse", &rev_range],
-            repo_root,
+            &workspace,
             &GitRunOptions::default(),
         )
         .map_err(GitErrorPayload::plain)?;
@@ -1577,31 +1751,28 @@ pub fn squash_selected_commits(
 
         if actual == expected {
             if let Some(ref parent) = oldest_parent {
-                run_git(&["reset", "--soft", parent], repo_root, &GitRunOptions::default())
+                run_git(&["reset", "--soft", parent], &workspace, &GitRunOptions::default())
                     .map_err(GitErrorPayload::plain)?;
             } else {
-                run_git(&["update-ref", "-d", "HEAD"], repo_root, &GitRunOptions::default())
+                run_git(&["update-ref", "-d", "HEAD"], &workspace, &GitRunOptions::default())
                     .map_err(GitErrorPayload::plain)?;
             }
-            let mut args = vec!["commit", "-m", clean_msg];
             let clean_desc = description.trim();
-            if !clean_desc.is_empty() {
-                args.push("-m");
-                args.push(clean_desc);
-            }
-            if skip_husky {
-                args.push("--no-verify");
-            }
-            let (stdout, _) = run_git(
-                &args,
+            let output = create_squash_commit(&workspace, clean_msg, clean_desc, skip_husky)
+                .map_err(|error| {
+                    GitErrorPayload::plain(format!(
+                        "{error}\nThe squash did not update the original branch. The recovery workspace was retained at: {}",
+                        workspace.display()
+                    ))
+                })?;
+            return finish_squash_workspace(
                 repo_root,
-                &GitRunOptions {
-                    skip_husky,
-                    ..Default::default()
-                },
+                &workspace,
+                &head_ref,
+                &head_sha,
+                &output,
             )
-            .map_err(GitErrorPayload::plain)?;
-            return Ok(stdout.trim().to_string());
+            .map_err(GitErrorPayload::plain);
         }
     }
 
@@ -1660,7 +1831,7 @@ mv \"$TMP\" \"$FILE\"\n"
         .map_err(GitErrorPayload::plain)?;
 
     let mut cmd = Command::new("git");
-    cmd.current_dir(repo_root);
+    cmd.current_dir(&workspace);
     let current_path = std::env::var("PATH").unwrap_or_default();
     cmd.env(
         "PATH",
@@ -1695,10 +1866,20 @@ mv \"$TMP\" \"$FILE\"\n"
         } else {
             "git rebase failed while squashing commits".to_string()
         };
-        return Err(wrap_conflict_err(msg, repo_root, "rebase"));
+        return Err(GitErrorPayload::plain(format!(
+            "{msg}\nThe squash did not update the original branch. The recovery workspace was retained at: {}",
+            workspace.display()
+        )));
     }
 
-    Ok(stdout.trim().to_string())
+    finish_squash_workspace(
+        repo_root,
+        &workspace,
+        &head_ref,
+        &head_sha,
+        stdout.trim(),
+    )
+    .map_err(GitErrorPayload::plain)
 }
 
 pub fn set_repo_identity(repo_root: &Path, name: &str, email: &str) -> Result<(), String> {
@@ -1902,8 +2083,182 @@ mod tests {
         )
         .unwrap();
         assert!(ensure_no_origin(&repo).is_err());
-        push_or_publish(&repo, true, false, false, false, None).unwrap();
+        push_or_publish(&repo, true, false, false, None).unwrap();
         assert_eq!(get_status(&repo).unwrap().upstream, "origin/main");
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
+    fn force_push_uses_explicit_lease_for_the_configured_remote_and_branch() {
+        let repo = init_temp_repo("main");
+        let fixture = std::env::temp_dir().join(format!("git_studio_lease_{}", Uuid::new_v4()));
+        fs::create_dir_all(&fixture).unwrap();
+        let upstream = fixture.join("upstream.git");
+        let origin = fixture.join("origin.git");
+        let other_clone = fixture.join("other-clone");
+        run_git(
+            &["init", "--bare", upstream.to_str().unwrap()],
+            &fixture,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        run_git(
+            &["init", "--bare", origin.to_str().unwrap()],
+            &fixture,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        run_git(
+            &["remote", "add", "upstream", upstream.to_str().unwrap()],
+            &repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        run_git(
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+            &repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        run_git(
+            &["push", "-u", "upstream", "main"],
+            &repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        run_git(
+            &[
+                "--git-dir",
+                upstream.to_str().unwrap(),
+                "symbolic-ref",
+                "HEAD",
+                "refs/heads/main",
+            ],
+            &fixture,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        let original_remote_head = run_git(
+            &["--git-dir", upstream.to_str().unwrap(), "rev-parse", "refs/heads/main"],
+            &fixture,
+            &GitRunOptions::default(),
+        )
+        .unwrap()
+        .0
+        .trim()
+        .to_string();
+
+        run_git(
+            &["clone", upstream.to_str().unwrap(), other_clone.to_str().unwrap()],
+            &fixture,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        run_git(
+            &["config", "user.name", "Other"],
+            &other_clone,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        run_git(
+            &["config", "user.email", "other@example.com"],
+            &other_clone,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        let other_readme = other_clone.join("README.md");
+        fs::write(&other_readme, "advanced remotely\n").unwrap();
+        run_git(&["add", "README.md"], &other_clone, &GitRunOptions::default()).unwrap();
+        run_git(&["commit", "-m", "remote update"], &other_clone, &GitRunOptions::default())
+            .unwrap();
+        run_git(&["push", "origin", "main"], &other_clone, &GitRunOptions::default())
+            .unwrap();
+        let advanced_remote_head = run_git(
+                &["--git-dir", upstream.to_str().unwrap(), "rev-parse", "refs/heads/main"],
+                &fixture,
+            &GitRunOptions::default(),
+        )
+        .unwrap()
+        .0
+        .trim()
+        .to_string();
+        assert_ne!(advanced_remote_head, original_remote_head);
+
+        let error = push_or_publish(&repo, false, false, true, None).unwrap_err();
+        assert!(error.contains("stale info"));
+        assert_eq!(
+            run_git(
+                &["--git-dir", upstream.to_str().unwrap(), "rev-parse", "refs/heads/main"],
+                &fixture,
+                &GitRunOptions::default(),
+            )
+            .unwrap()
+            .0
+            .trim(),
+            advanced_remote_head
+        );
+
+        run_git(
+            &["fetch", "upstream"],
+            &repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        push_or_publish(&repo, false, false, true, None).unwrap();
+        assert_eq!(
+            run_git(
+                &["--git-dir", upstream.to_str().unwrap(), "rev-parse", "refs/heads/main"],
+                &fixture,
+                &GitRunOptions::default(),
+            )
+            .unwrap()
+            .0
+            .trim(),
+            run_git(&["rev-parse", "HEAD"], &repo, &GitRunOptions::default())
+                .unwrap()
+                .0
+                .trim()
+        );
+        assert!(run_git(
+            &["--git-dir", origin.to_str().unwrap(), "show-ref", "--verify", "refs/heads/main"],
+            &fixture,
+            &GitRunOptions::default(),
+        )
+        .is_err());
+
+        fs::remove_dir_all(repo).unwrap();
+        fs::remove_dir_all(fixture).unwrap();
+    }
+
+    #[test]
+    fn lease_push_can_publish_only_when_the_remote_branch_does_not_exist() {
+        let repo = init_temp_repo("main");
+        let remote = repo.join("remote.git");
+        run_git(
+            &["init", "--bare", remote.to_str().unwrap()],
+            &repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        run_git(
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+            &repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+
+        push_or_publish(&repo, true, false, true, None).unwrap();
+
+        assert_eq!(get_status(&repo).unwrap().upstream, "origin/main");
+        let (remote_head, _) = run_git(
+            &["--git-dir", remote.to_str().unwrap(), "rev-parse", "refs/heads/main"],
+            &repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+        let (local_head, _) = run_git(&["rev-parse", "HEAD"], &repo, &GitRunOptions::default())
+            .unwrap();
+        assert_eq!(remote_head.trim(), local_head.trim());
         fs::remove_dir_all(repo).unwrap();
     }
 
@@ -1917,6 +2272,199 @@ mod tests {
         run_git(&["add", "README.md"], &dir, &GitRunOptions::default()).unwrap();
         run_git(&["commit", "-m", "initial"], &dir, &GitRunOptions::default()).unwrap();
         dir
+    }
+
+    fn add_test_commit(repo: &Path, message: &str) -> String {
+        let path = repo.join("README.md");
+        let mut content = fs::read_to_string(&path).unwrap();
+        content.push_str(message);
+        content.push('\n');
+        fs::write(path, content).unwrap();
+        run_git(&["add", "README.md"], repo, &GitRunOptions::default()).unwrap();
+        run_git(&["commit", "-m", message], repo, &GitRunOptions::default()).unwrap();
+        run_git(&["rev-parse", "HEAD"], repo, &GitRunOptions::default())
+            .unwrap()
+            .0
+            .trim()
+            .to_string()
+    }
+
+    fn install_rejecting_commit_hook(repo: &Path) {
+        let hook = repo.join(".git").join("hooks").join("pre-commit");
+        fs::write(
+            &hook,
+            "#!/bin/sh\nprintf 'created by hook\\n' > hook-created.txt\nexit 1\n",
+        )
+        .unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    fn recovery_workspace(error: String) -> (String, PathBuf) {
+        let message = serde_json::from_str::<GitErrorPayload>(&error)
+            .map(|payload| payload.message)
+            .unwrap_or(error);
+        let marker = "recovery workspace was retained at: ";
+        let path = message
+            .lines()
+            .find_map(|line| line.split_once(marker).map(|(_, path)| PathBuf::from(path)))
+            .unwrap_or_else(|| panic!("error should identify the retained recovery workspace: {message}"));
+        (message, path)
+    }
+
+    fn remove_recovery_workspace(repo: &Path, workspace: &Path) {
+        run_git(
+            &["worktree", "remove", "--force", workspace.to_str().unwrap()],
+            repo,
+            &GitRunOptions::default(),
+        )
+        .unwrap();
+    }
+
+    fn create_merge_conflict(repo: &Path) {
+        run_git(&["checkout", "-b", "incoming"], repo, &GitRunOptions::default()).unwrap();
+        fs::write(repo.join("README.md"), "incoming\n").unwrap();
+        run_git(&["add", "README.md"], repo, &GitRunOptions::default()).unwrap();
+        run_git(&["commit", "-m", "incoming"], repo, &GitRunOptions::default()).unwrap();
+        run_git(&["checkout", "main"], repo, &GitRunOptions::default()).unwrap();
+        fs::write(repo.join("README.md"), "current\n").unwrap();
+        run_git(&["add", "README.md"], repo, &GitRunOptions::default()).unwrap();
+        run_git(&["commit", "-m", "current"], repo, &GitRunOptions::default()).unwrap();
+        assert!(run_git(&["merge", "incoming"], repo, &GitRunOptions::default()).is_err());
+    }
+
+    #[test]
+    fn conflict_inspection_reports_large_files_as_unchecked_and_requires_marker_override() {
+        let repo = init_temp_repo("main");
+        create_merge_conflict(&repo);
+
+        let conflicts = get_conflict_files(&repo).unwrap();
+        assert_eq!(conflicts.conflicts[0].marker_count, Some(1));
+        assert!(!conflicts.conflicts[0].large);
+        assert!(resolve_conflict_file(&repo, "README.md", "mark-resolved", "").is_err());
+
+        let large_content = format!("<<<<<<< HEAD\n{}", "x".repeat(512 * 1024));
+        fs::write(repo.join("README.md"), &large_content).unwrap();
+        let conflicts = get_conflict_files(&repo).unwrap();
+        assert_eq!(conflicts.conflicts.len(), 1);
+        assert_eq!(conflicts.conflicts[0].marker_count, None);
+        assert!(conflicts.conflicts[0].large);
+        assert!(resolve_conflict_file(&repo, "README.md", "mark-resolved", "").is_err());
+
+        let intentional_markers = "keep this text\n<<<<<<< example marker\n";
+        assert!(resolve_conflict_file(&repo, "README.md", "content", intentional_markers).is_err());
+        assert_eq!(fs::read_to_string(repo.join("README.md")).unwrap(), large_content);
+
+        resolve_conflict_file(
+            &repo,
+            "README.md",
+            "content-allow-markers",
+            intentional_markers,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(repo.join("README.md")).unwrap(), intentional_markers);
+        assert!(get_status(&repo).unwrap().conflicts.is_empty());
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
+    fn squash_commits_keeps_original_head_and_hook_changes_after_rejection() {
+        let repo = init_temp_repo("main");
+        add_test_commit(&repo, "second");
+        add_test_commit(&repo, "third");
+        let original_head = run_git(&["rev-parse", "HEAD"], &repo, &GitRunOptions::default())
+            .unwrap()
+            .0;
+        install_rejecting_commit_hook(&repo);
+
+        let error = squash_commits(&repo, 2, "combined", false).unwrap_err();
+        let (message, workspace) = recovery_workspace(error);
+
+        assert!(message.contains("squash did not update the original branch"));
+        assert_eq!(
+            run_git(&["rev-parse", "HEAD"], &repo, &GitRunOptions::default())
+                .unwrap()
+                .0,
+            original_head
+        );
+        assert!(get_status(&repo).unwrap().staged.is_empty());
+        assert_eq!(
+            fs::read_to_string(workspace.join("hook-created.txt")).unwrap(),
+            "created by hook\n"
+        );
+        remove_recovery_workspace(&repo, &workspace);
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
+    fn selected_squash_keeps_original_head_and_hook_changes_after_rejection() {
+        let repo = init_temp_repo("main");
+        let second = add_test_commit(&repo, "second");
+        let third = add_test_commit(&repo, "third");
+        let original_head = add_test_commit(&repo, "fourth");
+        install_rejecting_commit_hook(&repo);
+
+        let error = squash_selected_commits(&repo, &[second, third], "combined", "", false)
+            .unwrap_err();
+        let (message, workspace) = recovery_workspace(error);
+
+        assert!(message.contains("squash did not update the original branch"));
+        assert_eq!(
+            run_git(&["rev-parse", "HEAD"], &repo, &GitRunOptions::default())
+                .unwrap()
+                .0
+                .trim(),
+            original_head
+        );
+        assert!(get_status(&repo).unwrap().staged.is_empty());
+        assert_eq!(
+            fs::read_to_string(workspace.join("hook-created.txt")).unwrap(),
+            "created by hook\n"
+        );
+        remove_recovery_workspace(&repo, &workspace);
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
+    fn squash_commits_succeeds_after_creating_candidate_in_recovery_workspace() {
+        let repo = init_temp_repo("main");
+        add_test_commit(&repo, "second");
+        add_test_commit(&repo, "third");
+
+        squash_commits(&repo, 2, "combined", false).unwrap();
+
+        let (count, _) = run_git(&["rev-list", "--count", "HEAD"], &repo, &GitRunOptions::default())
+            .unwrap();
+        assert_eq!(count.trim(), "2");
+        let (subject, _) = run_git(&["log", "-1", "--format=%s"], &repo, &GitRunOptions::default())
+            .unwrap();
+        assert_eq!(subject.trim(), "combined");
+        assert!(get_status(&repo).unwrap().staged.is_empty());
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
+    fn selected_squash_succeeds_and_preserves_commit_description() {
+        let repo = init_temp_repo("main");
+        let second = add_test_commit(&repo, "second");
+        let third = add_test_commit(&repo, "third");
+
+        squash_selected_commits(
+            &repo,
+            &[second, third],
+            "combined",
+            "combined description",
+            false,
+        )
+        .unwrap();
+
+        let (count, _) = run_git(&["rev-list", "--count", "HEAD"], &repo, &GitRunOptions::default())
+            .unwrap();
+        assert_eq!(count.trim(), "2");
+        let (message, _) = run_git(&["log", "-1", "--format=%s%n%b"], &repo, &GitRunOptions::default())
+            .unwrap();
+        assert_eq!(message.trim(), "combined\ncombined description");
+        assert!(get_status(&repo).unwrap().staged.is_empty());
+        fs::remove_dir_all(repo).unwrap();
     }
 
     #[test]

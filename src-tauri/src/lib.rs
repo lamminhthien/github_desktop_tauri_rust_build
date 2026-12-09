@@ -205,7 +205,7 @@ async fn publish_repository(
         if git::get_status(path)?.oid == "(initial)" {
             return Ok("Repository published. Commit your changes, then Push to upload them.".to_string());
         }
-        git::push_or_publish(path, true, false, false, false, Some(account_id))
+        git::push_or_publish(path, true, false, false, Some(account_id))
             .map_err(|e| format!("GitHub repository created and origin added at {url}, but push failed. Use Push to retry: {e}"))?;
         Ok("Repository published to GitHub.".to_string())
     }).await.map_err(|e| format!("Publish task failed: {e}"))?
@@ -402,7 +402,6 @@ async fn git_push(
     publish: bool,
     skip_husky: bool,
     force_with_lease: bool,
-    force: Option<bool>,
     account_id: Option<String>,
 ) -> Result<PushResult, String> {
     tokio::task::spawn_blocking(move || {
@@ -411,7 +410,6 @@ async fn git_push(
             publish,
             skip_husky,
             force_with_lease,
-            force.unwrap_or(false),
             account_id,
         )
     })

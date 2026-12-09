@@ -2181,7 +2181,7 @@ function openSquashSelectedModal(commitsChrono) {
         return;
       }
       try {
-        await invoke('git_squash_selected', {
+        const result = await invoke('git_squash_selected', {
           repoPath: gitState.repoRoot,
           shas: commitsChrono.map((c) => c.sha),
           message,
@@ -2192,17 +2192,19 @@ function openSquashSelectedModal(commitsChrono) {
         gitState.selectedCommitShas = [];
         gitState.commitSelectionAnchor = -1;
         await refreshAllGit();
-        showToast('Squashed ' + commitsChrono.length + ' commits');
+        const retainedAt = typeof result === 'string' && result.includes('Inspect or remove it at: ')
+          ? result.split('Inspect or remove it at: ').pop()
+          : null;
+        showToast(retainedAt
+          ? 'Squash succeeded; recovery workspace retained at: ' + retainedAt
+          : 'Squashed ' + commitsChrono.length + ' commits');
       } catch (err) {
-        const parsed = parseRustError(err);
-        if (parsed.hasConflicts) {
-          closeHistoryActionModal();
-          await refreshGitStatus();
-          showToast('Squash hit conflicts — resolve them in the popup');
-          await openConflictModal('rebase');
-        } else {
-          throw err;
+        try {
+          await refreshAllGit();
+        } catch (refreshErr) {
+          showToast('Could not refresh repository state after squash failure: ' + parseRustError(refreshErr).message);
         }
+        throw err;
       }
     },
   });
@@ -2624,7 +2626,13 @@ function renderConflictFilesList() {
     const statusBadge = isResolved
       ? '<span class="ghd-conflict-badge ok">✓ Resolved</span>'
       : '<span class="ghd-conflict-badge warn">' +
-          (conflict.binary ? 'Binary conflict' : conflict.markerCount > 0 ? conflict.markerCount + (conflict.markerCount === 1 ? ' conflict' : ' conflicts') : 'Unstaged') +
+          (conflict.binary
+            ? 'Binary conflict'
+            : conflict.markerCount == null
+              ? (conflict.large ? 'Large file — markers not checked' : conflict.missing ? 'File missing' : 'Markers not checked')
+              : conflict.markerCount > 0
+                ? conflict.markerCount + (conflict.markerCount === 1 ? ' conflict' : ' conflicts')
+                : 'Unstaged') +
         '</span>';
 
     row.innerHTML =
@@ -2658,11 +2666,21 @@ function renderConflictFilesList() {
         actions.appendChild(resolveBtn);
       }
 
-      if (conflict.markerCount === 0) {
+      if (conflict.markerCount === 0 || conflict.missing) {
         const markBtn = document.createElement('button');
         markBtn.className = 'ghd-btn ghd-btn-success ghd-btn-sm';
         markBtn.textContent = '✓ Mark Resolved';
         markBtn.onclick = () => resolveConflictStrategy(filePath, 'mark-resolved');
+        actions.appendChild(markBtn);
+      } else if (conflict.markerCount == null && !conflict.binary) {
+        const markBtn = document.createElement('button');
+        markBtn.className = 'ghd-btn ghd-btn-success ghd-btn-sm';
+        markBtn.textContent = '✓ Mark Resolved (unverified)';
+        markBtn.onclick = () => {
+          if (window.confirm('Conflict markers could not be checked. Mark this file resolved anyway?')) {
+            resolveConflictStrategy(filePath, 'mark-resolved-allow-markers');
+          }
+        };
         actions.appendChild(markBtn);
       }
     }
@@ -2709,6 +2727,10 @@ function renderConflictHunks(text) {
     card.querySelector('.accept-both').onclick = () => applyHunkChoice(hunk, hunk.ours + hunk.theirs);
     el.resolverHunks.appendChild(card);
   });
+}
+
+function countConflictMarkerLines(text) {
+  return text.split(/\r?\n/).filter((line) => line.startsWith('<<<<<<<')).length;
 }
 
 function applyHunkChoice(hunk, replacement) {
@@ -3249,12 +3271,15 @@ async function doPushOrPublish({ force = false } = {}) {
   const isForce = force === true;
   const active = getActiveRepo();
   const branchName = (gitState.status && gitState.status.branch) || 'current branch';
+  const destination = (gitState.status && gitState.status.upstream) || ('origin/' + branchName);
   if (
     isForce &&
     !confirm(
       'Force push "' +
         branchName +
-        '" to remote?\n\nThis runs `git push --force` and can overwrite remote commits.'
+        '" to "' +
+        destination +
+        '"?\n\nThis uses a lease-protected push and will be rejected if the remote branch changed since it was last fetched.'
     )
   ) {
     return;
@@ -3266,8 +3291,7 @@ async function doPushOrPublish({ force = false } = {}) {
       repoPath: gitState.repoRoot,
       publish,
       skipHusky,
-      forceWithLease: false,
-      force: isForce,
+      forceWithLease: isForce,
       accountId: active ? active.accountId : null,
     });
     await refreshAllGit();
@@ -3326,7 +3350,7 @@ el.squashConfirmBtn.onclick = async () => {
   try {
     const count = Number(el.squashCount.value);
     const message = el.squashMessage.value.trim();
-    await invoke('git_squash', {
+    const result = await invoke('git_squash', {
       repoPath: gitState.repoRoot,
       count,
       message,
@@ -3335,8 +3359,18 @@ el.squashConfirmBtn.onclick = async () => {
     el.squashMessage.value = '';
     el.squashBox.style.display = 'none';
     await refreshAllGit();
-    showToast('Squashed last ' + count + ' commits');
+    const retainedAt = typeof result === 'string' && result.includes('Inspect or remove it at: ')
+      ? result.split('Inspect or remove it at: ').pop()
+      : null;
+    showToast(retainedAt
+      ? 'Squash succeeded; recovery workspace retained at: ' + retainedAt
+      : 'Squashed last ' + count + ' commits');
   } catch (err) {
+    try {
+      await refreshAllGit();
+    } catch (refreshErr) {
+      showToast('Could not refresh repository state after squash failure: ' + parseRustError(refreshErr).message);
+    }
     showToast('Squash failed: ' + parseRustError(err).message);
   }
 };
@@ -3409,7 +3443,17 @@ el.resolverUseTheirsBtn.onclick = () => {
 };
 el.resolverSaveBtn.onclick = () => {
   if (gitState.conflictModal.editingFile) {
-    resolveConflictStrategy(gitState.conflictModal.editingFile, 'content', el.resolverTextarea.value);
+    const content = el.resolverTextarea.value;
+    const markerCount = countConflictMarkerLines(content);
+    let strategy = 'content';
+    if (markerCount > 0) {
+      const confirmed = window.confirm(
+        markerCount + ' conflict marker line(s) remain. Save and mark this file resolved anyway?'
+      );
+      if (!confirmed) return;
+      strategy = 'content-allow-markers';
+    }
+    resolveConflictStrategy(gitState.conflictModal.editingFile, strategy, content);
   }
 };
 el.conflictAbortBtn.onclick = async () => {
