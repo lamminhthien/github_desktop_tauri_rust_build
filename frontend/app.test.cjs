@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(__dirname + '/app.js', 'utf8');
+const source = require('./source-loader.cjs');
 
 function setup({ accounts = [{ id: 'account', login: 'test', host: 'github.com' }], remotes = [], failPublish = false, failPush = false } = {}) {
   const nodes = new Map();
