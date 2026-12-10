@@ -13,6 +13,7 @@ import './history-actions.js';
 import './cherry-pick.js';
 import './conflicts.js';
 import './stashes-sync.js';
+import './searchable-select.js';
 import './events.js';
 import './pull-requests.js';
 import './ci.js';
