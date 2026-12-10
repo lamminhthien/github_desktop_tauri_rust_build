@@ -107,7 +107,7 @@ pub fn normalize_host(host: &str) -> String {
     }
 }
 
-fn api_base_url(host: &str) -> String {
+pub(crate) fn api_base_url(host: &str) -> String {
     let h = normalize_host(host);
     if h == "github.com" {
         "https://api.github.com".to_string()
@@ -116,7 +116,7 @@ fn api_base_url(host: &str) -> String {
     }
 }
 
-fn build_client(token: Option<&str>) -> Result<reqwest::Client, String> {
+pub(crate) fn build_client(token: Option<&str>) -> Result<reqwest::Client, String> {
     let mut headers = HeaderMap::new();
     headers.insert(USER_AGENT, HeaderValue::from_static("Git-Studio-Mac/0.1.0"));
     headers.insert(

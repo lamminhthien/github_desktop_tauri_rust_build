@@ -88,6 +88,8 @@
             <button id="gitNewBranchBtn" class="git-btn" title="Create new branch">＋ Branch</button>
             <button id="gitDeleteBranchBtn" class="git-btn git-btn-danger" title="Delete current branch">🗑 Delete Branch</button>
             <button id="gitRebaseOpenBtn" class="git-btn" title="Rebase current branch">🔀 Rebase</button>
+            <button id="gitPrOpenBtn" class="git-btn" title="View pull requests, comments, CI status and merge">🔃 Pull Requests</button>
+            <button id="gitPrBadge" class="git-btn pr-badge-btn" style="display:none" title="CI status of this branch's pull request"></button>
           </div>
           <div class="git-header-right">
             <button id="publishRepositoryBtn" class="git-btn git-btn-primary" style="display:none">Publish Repository</button>
@@ -101,6 +103,7 @@
             <button id="gitOpenGhosttyBtn" class="git-btn" title="Open repo in Ghostty">👻 Ghostty</button>
             <button id="gitOpenTerminalBtn" class="git-btn" title="Open repo in Terminal">🖥️ Terminal</button>
             <button id="gitOpenFinderBtn" class="git-btn" title="Reveal in Finder">📂 Finder</button>
+            <button id="gitOpenGithubBtn" class="git-btn" title="Open repo on GitHub">🐙 GitHub</button>
           </div>
         </div>
 
@@ -505,6 +508,35 @@
           <button id="gitDeleteBranchConfirmBtn" class="ghd-btn ghd-btn-danger">Delete Branch</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Pull Requests Modal -->
+  <div id="prModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="prModalTitle">
+    <div class="ghd-dialog pr-dialog">
+      <div class="ghd-dialog-header">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0">
+          <button id="prBackBtn" class="ghd-btn ghd-btn-sm" style="display:none">← Back</button>
+          <div id="prModalTitle" class="ghd-dialog-title">🔃 Pull Requests</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <button id="prRefreshBtn" class="ghd-btn ghd-btn-sm" title="Refresh">↻</button>
+          <button id="prOpenWebBtn" class="ghd-btn ghd-btn-sm" title="Open on GitHub">GitHub ↗</button>
+          <button id="prCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
+        </div>
+      </div>
+      <div id="prListView" class="ghd-dialog-body">
+        <div class="pr-toolbar">
+          <div class="pr-seg" id="prStateSeg">
+            <button data-pr-state="open" class="active">Open</button>
+            <button data-pr-state="closed">Closed</button>
+            <button data-pr-state="all">All</button>
+          </div>
+          <input id="prFilterInput" class="ghd-filter-input" type="text" placeholder="Filter by title, #number, author or branch" autocomplete="off" style="flex:1" />
+        </div>
+        <div id="prList" class="pr-list"></div>
+      </div>
+      <div id="prDetailView" class="ghd-dialog-body" style="display:none"></div>
     </div>
   </div>
 

@@ -2079,3 +2079,65 @@ html, body {
   border-color: var(--accent-emphasis);
   color: var(--text-on-emphasis);
 }
+
+/* Pull Requests */
+.pr-dialog { width: min(920px, 96vw); height: 86vh; }
+.pr-toolbar { display: flex; gap: 8px; align-items: center; }
+.pr-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.pr-seg button { background: transparent; border: none; color: var(--text); padding: 5px 12px; cursor: pointer; font-size: 12.5px; }
+.pr-seg button.active { background: var(--accent-emphasis); color: #fff; }
+.pr-list { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.pr-row { display: flex; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); cursor: pointer; align-items: flex-start; }
+.pr-row:last-child { border-bottom: none; }
+.pr-row:hover { background: var(--bg-hover); }
+.pr-row-title { font-weight: 600; color: var(--text-strong); }
+.pr-row-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.pr-icon { font-size: 15px; line-height: 1.3; }
+.pr-icon.open { color: #3fb950; } .pr-icon.closed { color: #f85149; } .pr-icon.merged { color: #a371f7; } .pr-icon.draft { color: var(--muted); }
+.pr-badge { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; color: #fff; }
+.pr-badge.open { background: #238636; } .pr-badge.closed { background: #da3633; } .pr-badge.merged { background: #8957e5; } .pr-badge.draft { background: #6e7681; }
+.pr-label { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border); margin-left: 4px; }
+.pr-title-line { font-size: 16px; font-weight: 600; color: var(--text-strong); }
+.pr-sub { color: var(--muted); font-size: 12.5px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.pr-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
+.pr-tabs button { background: transparent; border: none; border-bottom: 2px solid transparent; color: var(--muted); padding: 7px 12px; cursor: pointer; font-size: 13px; }
+.pr-tabs button.active { color: var(--text-strong); border-bottom-color: var(--accent-emphasis); }
+.pr-card { border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.pr-card-head { background: var(--bg-elevated); padding: 6px 12px; font-size: 12.5px; color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.pr-card-head strong { color: var(--text-strong); }
+.pr-card-body { padding: 10px 12px; white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
+.pr-card-body.empty { color: var(--muted); font-style: italic; }
+.pr-avatar { width: 20px; height: 20px; border-radius: 50%; }
+.pr-hunk { margin: 0; padding: 6px 12px; font: 11.5px/1.4 ui-monospace, Menlo, monospace; background: var(--bg); border-bottom: 1px solid var(--border); overflow-x: auto; white-space: pre; }
+.pr-hunk .add { color: #3fb950; } .pr-hunk .del { color: #f85149; }
+.pr-review-state { font-weight: 600; }
+.pr-review-state.APPROVED { color: #3fb950; } .pr-review-state.CHANGES_REQUESTED { color: #f85149; }
+.pr-check { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.pr-check:last-child { border-bottom: none; }
+.pr-check a { margin-left: auto; color: var(--accent-fg); cursor: pointer; font-size: 12px; }
+.pr-st-success { color: #3fb950; } .pr-st-failure { color: #f85149; } .pr-st-pending { color: #d29922; } .pr-st-skipped { color: var(--muted); }
+.pr-merge-box { border: 1px solid var(--border); border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pr-merge-box.ready { border-color: #238636; } .pr-merge-box.blocked { border-color: #9e6a03; } .pr-merge-box.done { border-color: #8957e5; }
+.pr-merge-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.pr-merge-box input[type=text], .pr-merge-box textarea, .pr-comment-box textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font: inherit; width: 100%; box-sizing: border-box; }
+.pr-comment-box { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+.pr-error { color: #f85149; font-size: 12.5px; }
+.pr-empty { padding: 24px; text-align: center; color: var(--muted); }
+
+/* Checks (GitHub Desktop style) */
+.pr-checks-head { display: flex; align-items: center; gap: 14px; padding: 12px; background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 6px 6px 0 0; }
+.pr-donut { width: 38px; height: 38px; border-radius: 50%; flex-shrink: 0; -webkit-mask: radial-gradient(circle, transparent 11px, #000 12px); mask: radial-gradient(circle, transparent 11px, #000 12px); }
+.pr-checks-title { font-weight: 600; font-size: 14px; }
+.pr-checks-title.success { color: #3fb950; } .pr-checks-title.failure { color: #f85149; } .pr-checks-title.pending { color: #d29922; }
+.pr-checks-sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.pr-checks-box { border: 1px solid var(--border); border-top: none; border-radius: 0 0 6px 6px; }
+.pr-group { padding: 6px 12px; background: var(--bg-elevated); border-top: 1px solid var(--border); font-size: 12.5px; color: var(--text-strong); }
+.pr-check { cursor: pointer; align-items: center; }
+.pr-check-icon { width: 18px; text-align: center; font-size: 15px; }
+.pr-check-name { font-weight: 600; color: var(--text-strong); }
+.pr-check-chevron { margin-left: auto; color: var(--muted); }
+.pr-check-detail { padding: 8px 12px 10px 40px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); white-space: pre-wrap; word-break: break-word; }
+.pr-check-detail a { color: var(--accent-fg); cursor: pointer; }
+.pr-badge-btn { font-variant-numeric: tabular-nums; }
+.pr-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-left: 4px; }
+.pr-dot.success { background: #3fb950; } .pr-dot.failure { background: #f85149; } .pr-dot.pending { background: #d29922; } .pr-dot.none { background: var(--muted); }

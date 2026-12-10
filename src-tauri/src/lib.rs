@@ -1,6 +1,7 @@
 mod external;
 mod git;
 mod github;
+mod pulls;
 mod store;
 
 use git::{
@@ -253,6 +254,77 @@ fn github_set_default_account(account_id: String) -> Result<AppStateData, String
 #[tauri::command]
 async fn github_list_repos(account_id: String) -> Result<Vec<RemoteRepo>, String> {
     github::list_account_repos(&account_id).await
+}
+
+// ---- Pull Requests ----
+
+#[tauri::command]
+async fn pr_list(repo_path: String, account_id: Option<String>, state: String) -> Result<serde_json::Value, String> {
+    pulls::list(repo_path, account_id, state).await
+}
+
+#[tauri::command]
+async fn pr_detail(repo_path: String, account_id: Option<String>, number: u64) -> Result<serde_json::Value, String> {
+    pulls::detail(repo_path, account_id, number).await
+}
+
+#[tauri::command]
+async fn pr_comments(repo_path: String, account_id: Option<String>, number: u64) -> Result<serde_json::Value, String> {
+    pulls::comments(repo_path, account_id, number).await
+}
+
+#[tauri::command]
+async fn pr_checks(repo_path: String, account_id: Option<String>, sha: String) -> Result<serde_json::Value, String> {
+    pulls::checks(repo_path, account_id, sha).await
+}
+
+#[tauri::command]
+async fn pr_rerun_checks(repo_path: String, account_id: Option<String>, sha: String) -> Result<u32, String> {
+    pulls::rerun_checks(repo_path, account_id, sha).await
+}
+
+#[tauri::command]
+async fn pr_branch_status(repo_path: String, account_id: Option<String>, branch: String) -> Result<serde_json::Value, String> {
+    pulls::branch_status(repo_path, account_id, branch).await
+}
+
+/// Native macOS notification (no extra plugin required).
+#[tauri::command]
+fn notify_user(title: String, body: String) -> Result<(), String> {
+    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    let script = format!(
+        "display notification \"{}\" with title \"{}\" sound name \"Glass\"",
+        esc(&body),
+        esc(&title)
+    );
+    std::process::Command::new("osascript")
+        .args(["-e", &script])
+        .spawn()
+        .map_err(|e| format!("Failed to send notification: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn pr_merge(
+    repo_path: String,
+    account_id: Option<String>,
+    number: u64,
+    method: String,
+    title: Option<String>,
+    message: Option<String>,
+    sha: Option<String>,
+) -> Result<serde_json::Value, String> {
+    pulls::merge(repo_path, account_id, number, method, title, message, sha).await
+}
+
+#[tauri::command]
+async fn pr_set_state(repo_path: String, account_id: Option<String>, number: u64, state: String) -> Result<(), String> {
+    pulls::set_state(repo_path, account_id, number, state).await
+}
+
+#[tauri::command]
+async fn pr_add_comment(repo_path: String, account_id: Option<String>, number: u64, body: String) -> Result<(), String> {
+    pulls::add_comment(repo_path, account_id, number, body).await
 }
 
 // ---- Git Studio Operations ----
@@ -650,6 +722,7 @@ fn open_external(app: String, repo_path: String) -> Result<(), String> {
         "ghostty" => external::open_in_ghostty(&repo_path),
         "terminal" => external::open_in_terminal(&repo_path),
         "finder" => external::open_in_finder(&repo_path),
+        "github" => external::open_in_github(&repo_path),
         _ => Err(format!("Unsupported external app: {app}")),
     }
 }
@@ -707,6 +780,16 @@ pub fn run() {
             github_remove_account,
             github_set_default_account,
             github_list_repos,
+            pr_list,
+            pr_detail,
+            pr_comments,
+            pr_checks,
+            pr_merge,
+            pr_rerun_checks,
+            pr_branch_status,
+            notify_user,
+            pr_set_state,
+            pr_add_comment,
             git_status_and_creds,
             git_diff,
             git_stage,
