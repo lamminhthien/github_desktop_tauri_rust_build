@@ -631,6 +631,26 @@ pub fn switch_branch(repo_root: &Path, name: &str) -> Result<String, String> {
     if clean.is_empty() {
         return Err("Missing branch name.".to_string());
     }
+    let is_remote = !local_branch_exists(repo_root, clean)
+        && run_git(
+            &["show-ref", "--verify", "--quiet", &format!("refs/remotes/{clean}")],
+            repo_root,
+            &GitRunOptions::default(),
+        )
+        .is_ok();
+    if is_remote {
+        let local_name = clean.split_once('/').map(|(_, b)| b).unwrap_or(clean);
+        if local_branch_exists(repo_root, local_name) {
+            run_git(&["checkout", local_name], repo_root, &GitRunOptions::default())?;
+        } else {
+            run_git(
+                &["checkout", "-b", local_name, "--track", clean],
+                repo_root,
+                &GitRunOptions::default(),
+            )?;
+        }
+        return Ok(local_name.to_string());
+    }
     run_git(&["checkout", clean], repo_root, &GitRunOptions::default())?;
     Ok(clean.to_string())
 }

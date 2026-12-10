@@ -1197,6 +1197,12 @@ function renderHistoryCommitDiff(headEl, bodyEl, titleText, diffText) {
     pathSpan.textContent = file.path;
     pathSpan.title = file.path;
 
+    fileHead.oncontextmenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openFilePathContextMenu(e.clientX, e.clientY, file.path);
+    };
+
     const statsSpan = document.createElement('span');
     statsSpan.className = 'git-diff-file-stats';
     if (file.isBinary) {
@@ -1477,6 +1483,15 @@ function renderChangesList(status) {
       }
 
       row.onclick = () => selectChangedFile(item.path, isStaged, item.untracked);
+      row.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const abs = joinRepoPath(item.path);
+        openSimpleContextMenu(e.clientX, e.clientY, item.path, [
+          { label: 'Copy Absolute Path', onClick: () => copyWithToast(abs, 'Copied absolute path') },
+          { label: 'Copy Relative Path', onClick: () => copyWithToast(item.path, 'Copied relative path') },
+        ]);
+      };
       list.appendChild(row);
     });
   };
@@ -1557,7 +1572,7 @@ async function refreshGitBranches() {
     }
   };
 
-  populate(el.branchSelect, false, data.current);
+  populate(el.branchSelect, true, data.current);
   populate(el.newBranchBase, true, data.current);
   populate(el.rebaseTargetSelect, true, data.current);
   populate(el.historyBranchSelect, true, data.current);
@@ -1747,6 +1762,60 @@ function handleCommitRowContextMenu(commit, idx, e) {
     selectCommit(commit);
   }
   openCommitContextMenu(e.clientX, e.clientY);
+}
+
+function openFilePathContextMenu(x, y, rawPath) {
+  const rel = String(rawPath || '').split(' → ').pop();
+  openSimpleContextMenu(x, y, rel, [
+    { label: 'Copy Absolute Path', onClick: () => copyWithToast(joinRepoPath(rel), 'Copied absolute path') },
+    { label: 'Copy Relative Path', onClick: () => copyWithToast(rel, 'Copied relative path') },
+  ]);
+}
+
+function joinRepoPath(rel) {
+  const root = (gitState.repoRoot || '').replace(/\/+$/, '');
+  return root + '/' + rel;
+}
+
+async function copyWithToast(text, msg) {
+  await copyTextToClipboard(text);
+  showToast(msg);
+}
+
+function openSimpleContextMenu(clientX, clientY, headerText, items) {
+  const menu = el.commitContextMenu;
+  menu.innerHTML = '';
+  if (headerText) {
+    const header = document.createElement('div');
+    header.className = 'git-context-menu-header';
+    header.textContent = headerText;
+    menu.appendChild(header);
+  }
+  items.forEach((it) => {
+    if (it.sep) {
+      const sep = document.createElement('div');
+      sep.className = 'git-context-menu-sep';
+      menu.appendChild(sep);
+      return;
+    }
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'git-context-menu-item' + (it.danger ? ' danger' : '');
+    btn.disabled = Boolean(it.disabled);
+    if (it.title) btn.title = it.title;
+    btn.innerHTML = '<span class="git-context-menu-item-left"><span>' + escapeHtml(it.label) + '</span></span>';
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      closeCommitContextMenu();
+      if (!it.disabled && it.onClick) it.onClick();
+    };
+    menu.appendChild(btn);
+  });
+  menu.classList.add('open');
+  menu.setAttribute('aria-hidden', 'false');
+  const rect = menu.getBoundingClientRect();
+  menu.style.left = Math.max(4, Math.min(clientX, window.innerWidth - rect.width - 4)) + 'px';
+  menu.style.top = Math.max(4, Math.min(clientY, window.innerHeight - rect.height - 4)) + 'px';
 }
 
 function closeCommitContextMenu() {
@@ -3126,6 +3195,44 @@ el.gitView.querySelectorAll('[data-git-tab]').forEach((btn) => {
   btn.onclick = () => switchGitTab(btn.getAttribute('data-git-tab'));
 });
 
+el.changesDiffHead.oncontextmenu = (e) => {
+  if (!gitState.selectedFile) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openFilePathContextMenu(e.clientX, e.clientY, gitState.selectedFile.path);
+};
+
+el.branchSelect.oncontextmenu = (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const name = el.branchSelect.value;
+  const data = gitState.branches || {};
+  const isLocal = (data.local || []).some((b) => b.name === name);
+  openSimpleContextMenu(e.clientX, e.clientY, name, [
+    { label: 'Copy Branch Name', onClick: () => copyWithToast(name, 'Copied branch name') },
+    { sep: true },
+    {
+      label: 'Delete Local Branch…',
+      danger: true,
+      disabled: !isLocal || (data.local || []).length <= 1,
+      title: isLocal ? 'Delete this branch locally (remote is untouched)' : 'Only local branches can be deleted',
+      onClick: () => openDeleteBranchModal(name),
+    },
+  ]);
+};
+
+const repoContextHandler = (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  openSimpleContextMenu(e.clientX, e.clientY, gitState.repoRoot, [
+    { label: 'Copy Repository Path', onClick: () => copyWithToast(gitState.repoRoot, 'Copied repository path') },
+  ]);
+};
+el.repoPath.oncontextmenu = repoContextHandler;
+el.repoName.oncontextmenu = repoContextHandler;
+el.repoPath.onclick = () => copyWithToast(gitState.repoRoot, 'Copied repository path');
+el.repoPath.style.cursor = 'pointer';
+
 el.branchSelect.onchange = async () => {
   try {
     await invoke('git_switch_branch', { repoPath: gitState.repoRoot, name: el.branchSelect.value });
@@ -3163,14 +3270,19 @@ function closeDeleteBranchModal() {
   el.deleteBranchConfirmBtn.textContent = 'Delete Branch';
 }
 
-function openDeleteBranchModal() {
-  const currentBranch = (gitState.branches && gitState.branches.current) || '';
+let deleteBranchTarget = '';
+
+function openDeleteBranchModal(targetName) {
+  const activeBranch = (gitState.branches && gitState.branches.current) || '';
+  const currentBranch = typeof targetName === 'string' && targetName ? targetName : activeBranch;
+  deleteBranchTarget = currentBranch;
   if (!currentBranch) {
     showToast('No active branch selected to delete');
     return;
   }
   const fallbackBranch = getFallbackBranchName(currentBranch);
-  if (!fallbackBranch) {
+  const isActive = currentBranch === activeBranch;
+  if (isActive && !fallbackBranch) {
     showToast('Cannot delete the only local branch in this repository');
     return;
   }
@@ -3180,11 +3292,10 @@ function openDeleteBranchModal() {
   el.deleteBranchMessage.innerHTML =
     '<span>⚠️</span><span>Are you sure you want to delete branch <strong>' +
     escapeHtml(currentBranch) +
-    '</strong>? This action cannot be undone.</span>';
-  el.deleteBranchTargetNote.innerHTML =
-    'After deleting, the repository will switch to <strong>' +
-    escapeHtml(fallbackBranch) +
-    '</strong>.';
+    '</strong> from your local repository? The remote branch is not affected. This action cannot be undone.</span>';
+  el.deleteBranchTargetNote.innerHTML = isActive
+    ? 'After deleting, the repository will switch to <strong>' + escapeHtml(fallbackBranch) + '</strong>.'
+    : '';
   el.deleteBranchForceCheck.checked = false;
   el.deleteBranchError.style.display = 'none';
   el.deleteBranchError.textContent = '';
@@ -3193,16 +3304,17 @@ function openDeleteBranchModal() {
   el.deleteBranchModal.classList.add('open');
 }
 
-el.deleteBranchBtn.onclick = openDeleteBranchModal;
+el.deleteBranchBtn.onclick = () => openDeleteBranchModal();
 el.deleteBranchCloseBtn.onclick = closeDeleteBranchModal;
 el.deleteBranchCancelBtn.onclick = closeDeleteBranchModal;
 el.deleteBranchModal.onclick = (e) => {
   if (e.target === el.deleteBranchModal) closeDeleteBranchModal();
 };
 el.deleteBranchConfirmBtn.onclick = async () => {
-  const currentBranch = (gitState.branches && gitState.branches.current) || '';
+  const currentBranch = deleteBranchTarget;
   if (!currentBranch) return;
   const force = el.deleteBranchForceCheck.checked;
+  const wasActive = currentBranch === ((gitState.branches && gitState.branches.current) || '');
   el.deleteBranchConfirmBtn.disabled = true;
   el.deleteBranchConfirmBtn.textContent = 'Deleting…';
   el.deleteBranchError.style.display = 'none';
@@ -3214,7 +3326,7 @@ el.deleteBranchConfirmBtn.onclick = async () => {
     });
     closeDeleteBranchModal();
     await refreshAllGit();
-    showToast('Deleted "' + res.deletedBranch + '" and switched to "' + res.currentBranch + '"');
+    showToast('Deleted local branch "' + res.deletedBranch + '"' + (deleteBranchTarget === res.currentBranch || !wasActive ? '' : ' and switched to "' + res.currentBranch + '"'));
   } catch (err) {
     el.deleteBranchConfirmBtn.disabled = false;
     el.deleteBranchConfirmBtn.textContent = 'Delete Branch';
