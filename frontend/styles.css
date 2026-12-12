@@ -2164,3 +2164,49 @@ button.is-loading::before {
 .ss-row.active { background: var(--bg-hover); }
 .ss-row.selected { background: var(--accent-emphasis); color: var(--text-on-emphasis); }
 .ss-empty { padding: 10px; font-size: 12px; color: var(--muted); }
+
+/* Repository Settings Modal */
+.repo-settings-dialog { width: min(680px, 94vw); }
+.repo-settings-body { display: flex; gap: 0; padding: 0 !important; min-height: 300px; }
+.repo-settings-sidebar {
+  width: 170px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border);
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--bg-subtle);
+}
+.repo-settings-tab {
+  text-align: left;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.repo-settings-tab:hover { background: var(--bg-hover); }
+.repo-settings-tab.active { background: var(--accent-emphasis); color: var(--text-on-emphasis); font-weight: 600; }
+.repo-settings-content { flex: 1; padding: 18px 20px; display: flex; flex-direction: column; min-width: 0; }
+.repo-settings-panel { display: none; flex-direction: column; gap: 14px; flex: 1; }
+.repo-settings-panel.active { display: flex; }
+.repo-settings-hint { margin-top: 6px; font-size: 12px; color: var(--muted); line-height: 1.45; }
+.repo-settings-textarea {
+  flex: 1;
+  min-height: 210px;
+  width: 100%;
+  resize: vertical;
+  padding: 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-strong);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.repo-settings-textarea:focus { outline: none; border-color: var(--accent); }

@@ -105,6 +105,7 @@
             <button id="gitOpenTerminalBtn" class="git-btn" title="Open repo in Terminal">🖥️ Terminal</button>
             <button id="gitOpenFinderBtn" class="git-btn" title="Reveal in Finder">📂 Finder</button>
             <button id="gitOpenGithubBtn" class="git-btn" title="Open repo on GitHub">🐙 GitHub</button>
+            <button id="gitRepoSettingsBtn" class="git-btn" title="Repository Settings">⚙️ Settings</button>
           </div>
         </div>
 
@@ -559,6 +560,57 @@
         <div id="prList" class="pr-list"></div>
       </div>
       <div id="prDetailView" class="ghd-dialog-body" style="display:none"></div>
+    </div>
+  </div>
+
+  <!-- Repository Settings Modal -->
+  <div id="repoSettingsModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="repoSettingsModalTitle">
+    <div class="ghd-dialog wide repo-settings-dialog">
+      <div class="ghd-dialog-header">
+        <div id="repoSettingsModalTitle" class="ghd-dialog-title">Repository Settings</div>
+        <button id="repoSettingsCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
+      </div>
+      <div class="ghd-dialog-body repo-settings-body">
+        <div class="repo-settings-sidebar" role="tablist" aria-label="Repository Settings Sections">
+          <button type="button" class="repo-settings-tab active" data-tab="remote" role="tab" aria-selected="true">Remote</button>
+          <button type="button" class="repo-settings-tab" data-tab="ignored" role="tab" aria-selected="false">Ignored Files</button>
+          <button type="button" class="repo-settings-tab" data-tab="git-config" role="tab" aria-selected="false">Git Config</button>
+        </div>
+        <div class="repo-settings-content">
+          <div id="repoSettingsTabRemote" class="repo-settings-panel active" data-tab-panel="remote">
+            <div class="ghd-field">
+              <label for="repoSettingsRemoteUrl">Primary Remote Repository (origin) URL</label>
+              <input id="repoSettingsRemoteUrl" type="text" placeholder="https://github.com/owner/repo.git" autocomplete="off" />
+            </div>
+            <div class="ghd-field">
+              <label for="repoSettingsAccount">Account</label>
+              <select id="repoSettingsAccount"></select>
+              <div class="repo-settings-hint">The account used for GitHub API requests and HTTPS authentication. This does not change your Git author name or email.</div>
+            </div>
+          </div>
+          <div id="repoSettingsTabIgnored" class="repo-settings-panel" data-tab-panel="ignored">
+            <div class="ghd-field" style="flex:1;display:flex;flex-direction:column;">
+              <label for="repoSettingsGitignore">Ignored Files (.gitignore)</label>
+              <textarea id="repoSettingsGitignore" class="repo-settings-textarea" spellcheck="false" placeholder="# Add patterns to ignore..."></textarea>
+            </div>
+          </div>
+          <div id="repoSettingsTabGitConfig" class="repo-settings-panel" data-tab-panel="git-config">
+            <div class="ghd-field">
+              <label for="repoSettingsGitUserName">Name (user.name)</label>
+              <input id="repoSettingsGitUserName" type="text" placeholder="Your Name" autocomplete="off" />
+            </div>
+            <div class="ghd-field">
+              <label for="repoSettingsGitUserEmail">Email (user.email)</label>
+              <input id="repoSettingsGitUserEmail" type="email" placeholder="you@example.com" autocomplete="off" />
+              <div class="repo-settings-hint">Stored in this repository's local .git/config and overrides your global Git config.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="ghd-dialog-footer">
+        <button id="repoSettingsCancelBtn" class="ghd-btn">Cancel</button>
+        <button id="repoSettingsSaveBtn" class="ghd-btn ghd-btn-primary">Save</button>
+      </div>
     </div>
   </div>
 

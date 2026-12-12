@@ -3,7 +3,16 @@ import { appState, getActiveRepo, gitState } from './state.js';
 import { el } from './dom.js';
 import { closeThemeModal, openThemeModal, resetZoom, zoomIn, zoomOut } from './theme.js';
 import { applyAppState, handleAddLocalRepo, renderRail, syncActiveRepoView } from './rail.js';
-import { closeRepositoryModal, openRepositoryModal, repositoryUI, withLoading } from './repository.js';
+import {
+  closeRepoSettingsModal,
+  closeRepositoryModal,
+  openRepoSettingsModal,
+  openRepositoryModal,
+  repositoryUI,
+  saveRepoSettings,
+  switchRepoSettingsTab,
+  withLoading,
+} from './repository.js';
 import { closeAccountsModal, openAccountsModal, renderAccountsList, stopOauthPolling } from './accounts.js';
 import { closeCloneModal, loadCloneGithubRepos, openCloneModal, renderCloneGithubRepoList, setCloneMode } from './clone.js';
 import { buildGitHubBranchUrl, closeCommitContextMenu, copyWithToast, getSelectedCommitsChronological, openFilePathContextMenu, openSimpleContextMenu, refreshGitBranches, renderCommitRows } from './branches-commits.js';
@@ -208,6 +217,19 @@ el.openGhosttyBtn.onclick = () => invoke('open_external', { app: 'ghostty', repo
 el.openTerminalBtn.onclick = () => invoke('open_external', { app: 'terminal', repoPath: gitState.repoRoot }).catch((e) => showToast(parseRustError(e).message));
 el.openFinderBtn.onclick = () => invoke('open_external', { app: 'finder', repoPath: gitState.repoRoot }).catch((e) => showToast(parseRustError(e).message));
 el.openGithubBtn.onclick = () => invoke('open_external', { app: 'github', repoPath: gitState.repoRoot }).catch((e) => showToast(parseRustError(e).message));
+
+if (el.repoSettingsBtn) el.repoSettingsBtn.onclick = () => openRepoSettingsModal();
+if (el.repoSettingsCloseBtn) el.repoSettingsCloseBtn.onclick = () => closeRepoSettingsModal();
+if (el.repoSettingsCancelBtn) el.repoSettingsCancelBtn.onclick = () => closeRepoSettingsModal();
+if (el.repoSettingsSaveBtn) el.repoSettingsSaveBtn.onclick = () => saveRepoSettings().catch((e) => showToast(parseRustError(e).message, true));
+if (el.repoSettingsModal) {
+  el.repoSettingsModal.querySelectorAll('.repo-settings-tab').forEach((btn) => {
+    btn.onclick = () => switchRepoSettingsTab(btn.dataset.tab);
+  });
+  el.repoSettingsModal.onclick = (e) => {
+    if (e.target === el.repoSettingsModal) closeRepoSettingsModal();
+  };
+}
 
 el.gitView.querySelectorAll('[data-git-tab]').forEach((btn) => {
   btn.onclick = () => switchGitTab(btn.getAttribute('data-git-tab'));

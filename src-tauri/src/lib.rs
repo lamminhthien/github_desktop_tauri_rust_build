@@ -739,6 +739,22 @@ fn open_external(app: String, repo_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn git_get_repo_settings(repo_path: String) -> Result<git::RepoSettings, String> {
+    git::get_repo_settings(&repo_path)
+}
+
+#[tauri::command]
+fn git_save_repo_settings(
+    repo_path: String,
+    remote_url: String,
+    gitignore: String,
+    git_user_name: String,
+    git_user_email: String,
+) -> Result<(), String> {
+    git::save_repo_settings(&repo_path, &remote_url, &gitignore, &git_user_name, &git_user_email)
+}
+
+#[tauri::command]
 fn get_default_clone_dir() -> String {
     dirs::home_dir()
         .map(|h| {
@@ -832,6 +848,8 @@ pub fn run() {
             git_reset_to_commit,
             git_checkout_commit,
             git_squash_selected,
+            git_get_repo_settings,
+            git_save_repo_settings,
             open_external,
             get_default_clone_dir,
         ])

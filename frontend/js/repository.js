@@ -143,4 +143,105 @@ repositoryUI.ConfirmBtn.onclick = () => withLoading(repositoryUI.ConfirmBtn, asy
   }
 });
 
-export { closeRepositoryModal, hasOrigin, openRepositoryModal, repositoryUI, withLoading };
+function switchRepoSettingsTab(tabName) {
+  if (!el.repoSettingsModal) return;
+  el.repoSettingsModal.querySelectorAll('.repo-settings-tab').forEach((btn) => {
+    const active = btn.dataset.tab === tabName;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  el.repoSettingsModal.querySelectorAll('.repo-settings-panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.dataset.tabPanel === tabName);
+  });
+}
+
+function closeRepoSettingsModal() {
+  if (el.repoSettingsModal) el.repoSettingsModal.classList.remove('open');
+}
+
+async function openRepoSettingsModal() {
+  const repo = getActiveRepo();
+  if (!repo) {
+    showToast('Select a repository first', true);
+    return;
+  }
+
+  switchRepoSettingsTab('remote');
+
+  // Populate accounts dropdown
+  if (el.repoSettingsAccount) {
+    el.repoSettingsAccount.innerHTML = '';
+    const noneOpt = document.createElement('option');
+    noneOpt.value = '';
+    noneOpt.textContent = 'None';
+    el.repoSettingsAccount.appendChild(noneOpt);
+
+    (appState.accounts || []).forEach((acct) => {
+      const opt = document.createElement('option');
+      opt.value = acct.id;
+      opt.textContent = `@${acct.login}`;
+      el.repoSettingsAccount.appendChild(opt);
+    });
+    el.repoSettingsAccount.value = repo.accountId || '';
+  }
+
+  el.repoSettingsRemoteUrl.value = '';
+  el.repoSettingsGitignore.value = '';
+  el.repoSettingsGitUserName.value = '';
+  el.repoSettingsGitUserEmail.value = '';
+
+  el.repoSettingsModal.classList.add('open');
+
+  try {
+    const settings = await invoke('git_get_repo_settings', { repoPath: repo.path });
+    el.repoSettingsRemoteUrl.value = settings.remoteUrl || '';
+    el.repoSettingsGitignore.value = settings.gitignore || '';
+    el.repoSettingsGitUserName.value = settings.gitUserName || '';
+    el.repoSettingsGitUserEmail.value = settings.gitUserEmail || '';
+  } catch (error) {
+    showToast('Failed to load repository settings: ' + parseRustError(error).message, true);
+  }
+}
+
+async function saveRepoSettings() {
+  const repo = getActiveRepo();
+  if (!repo) return;
+
+  const btn = el.repoSettingsSaveBtn;
+  await withLoading(btn, async () => {
+    await invoke('git_save_repo_settings', {
+      repoPath: repo.path,
+      remoteUrl: el.repoSettingsRemoteUrl.value,
+      gitignore: el.repoSettingsGitignore.value,
+      gitUserName: el.repoSettingsGitUserName.value,
+      gitUserEmail: el.repoSettingsGitUserEmail.value,
+    });
+
+    const selectedAccountId = el.repoSettingsAccount ? (el.repoSettingsAccount.value || null) : repo.accountId;
+    if (selectedAccountId !== (repo.accountId || null)) {
+      const updated = await invoke('bind_repo_account', {
+        repoId: repo.id,
+        accountId: selectedAccountId,
+      });
+      applyAppState(updated);
+    } else {
+      applyAppState(await invoke('get_app_state'));
+    }
+
+    await syncActiveRepoView();
+    closeRepoSettingsModal();
+    showToast('Repository settings saved');
+  });
+}
+
+export {
+  closeRepoSettingsModal,
+  closeRepositoryModal,
+  hasOrigin,
+  openRepoSettingsModal,
+  openRepositoryModal,
+  repositoryUI,
+  saveRepoSettings,
+  switchRepoSettingsTab,
+  withLoading,
+};

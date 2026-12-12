@@ -2098,28 +2098,32 @@ pub struct RepoSettings {
 }
 
 fn read_git_config_local(repo_path: &str, key: &str) -> String {
-    run_git(repo_path, &["config", "--local", "--get", key], None)
-        .map(|s| s.trim().to_string())
+    run_git(&["config", "--local", "--get", key], Path::new(repo_path), &GitRunOptions::default())
+        .map(|(stdout, _)| stdout.trim().to_string())
         .unwrap_or_default()
 }
 
 fn write_git_config_local(repo_path: &str, key: &str, value: &str) -> Result<(), String> {
     let trimmed = value.trim();
+    let cwd = Path::new(repo_path);
+    let opts = GitRunOptions::default();
     if trimmed.is_empty() {
-        let _ = run_git(repo_path, &["config", "--local", "--unset", key], None);
+        let _ = run_git(&["config", "--local", "--unset", key], cwd, &opts);
         Ok(())
     } else {
-        run_git(repo_path, &["config", "--local", key, trimmed], None)?;
+        run_git(&["config", "--local", key, trimmed], cwd, &opts)?;
         Ok(())
     }
 }
 
 pub fn get_repo_settings(repo_path: &str) -> Result<RepoSettings, String> {
-    let remote_url = run_git(repo_path, &["remote", "get-url", "origin"], None)
-        .map(|s| s.trim().to_string())
+    let cwd = Path::new(repo_path);
+    let opts = GitRunOptions::default();
+    let remote_url = run_git(&["remote", "get-url", "origin"], cwd, &opts)
+        .map(|(stdout, _)| stdout.trim().to_string())
         .unwrap_or_default();
 
-    let gitignore_path = Path::new(repo_path).join(".gitignore");
+    let gitignore_path = cwd.join(".gitignore");
     let gitignore = if gitignore_path.exists() {
         fs::read_to_string(&gitignore_path)
             .map_err(|e| format!("Failed to read .gitignore: {}", e))?
@@ -2145,19 +2149,21 @@ pub fn save_repo_settings(
     git_user_name: &str,
     git_user_email: &str,
 ) -> Result<(), String> {
+    let cwd = Path::new(repo_path);
+    let opts = GitRunOptions::default();
     let trimmed_url = remote_url.trim();
-    let has_origin = run_git(repo_path, &["remote", "get-url", "origin"], None).is_ok();
+    let has_origin = run_git(&["remote", "get-url", "origin"], cwd, &opts).is_ok();
     if trimmed_url.is_empty() {
         if has_origin {
-            run_git(repo_path, &["remote", "remove", "origin"], None)?;
+            run_git(&["remote", "remove", "origin"], cwd, &opts)?;
         }
     } else if has_origin {
-        run_git(repo_path, &["remote", "set-url", "origin", trimmed_url], None)?;
+        run_git(&["remote", "set-url", "origin", trimmed_url], cwd, &opts)?;
     } else {
-        run_git(repo_path, &["remote", "add", "origin", trimmed_url], None)?;
+        run_git(&["remote", "add", "origin", trimmed_url], cwd, &opts)?;
     }
 
-    let gitignore_path = Path::new(repo_path).join(".gitignore");
+    let gitignore_path = cwd.join(".gitignore");
     if !gitignore.is_empty() || gitignore_path.exists() {
         fs::write(&gitignore_path, gitignore)
             .map_err(|e| format!("Failed to write .gitignore: {}", e))?;
