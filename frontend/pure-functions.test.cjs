@@ -107,3 +107,22 @@ test('prFormatDuration and prChecksCounts format output', () => {
   const checks = { items: [{ state: 'success' }, { state: 'success' }, { state: 'failure' }] };
   assert.equal(c.prChecksCounts(checks), '2 successful and 1 failing checks');
 });
+
+test('GitHub URL builders handle commits, branches, and files', () => {
+  const gitState = {
+    credentials: {
+      remotes: [{ name: 'origin', url: 'git@github.com:octocat/hello-world.git' }],
+    },
+    branches: { current: 'feature/my-branch' },
+  };
+  const c = load(
+    ['getGitHubRemoteInfo', 'encodeGitHubPath', 'buildGitHubCommitUrl', 'buildGitHubBranchUrl', 'buildGitHubFileUrl'],
+    { gitState }
+  );
+  assert.equal(c.buildGitHubCommitUrl('abc1234'), 'https://github.com/octocat/hello-world/commit/abc1234');
+  assert.equal(c.buildGitHubBranchUrl('main'), 'https://github.com/octocat/hello-world/tree/main');
+  assert.equal(c.buildGitHubBranchUrl('origin/feature/my-branch'), 'https://github.com/octocat/hello-world/tree/feature/my-branch');
+  assert.equal(c.buildGitHubFileUrl('src/my file.js'), 'https://github.com/octocat/hello-world/blob/feature/my-branch/src/my%20file.js');
+  assert.equal(c.buildGitHubFileUrl('README.md', 'main'), 'https://github.com/octocat/hello-world/blob/main/README.md');
+  assert.equal(c.buildGitHubCommitUrl('abc1234', []), null);
+});

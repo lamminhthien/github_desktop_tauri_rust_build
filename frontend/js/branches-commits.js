@@ -82,10 +82,12 @@ function areSelectedCommitsContiguous() {
   return maxIdx - minIdx + 1 === indices.length;
 }
 
-function buildGitHubCommitUrl(sha) {
-  const remotes = (gitState.credentials && gitState.credentials.remotes) || [];
-  if (!remotes.length || !sha) return null;
-  const remote = remotes.find((r) => r.name === 'origin') || remotes[0];
+function getGitHubRemoteInfo(remotes) {
+  const list = Array.isArray(remotes)
+    ? remotes
+    : (gitState.credentials && gitState.credentials.remotes) || [];
+  if (!list.length) return null;
+  const remote = list.find((r) => r.name === 'origin') || list[0];
   const url = (remote && remote.url ? remote.url : '').trim();
   if (!url) return null;
 
@@ -111,7 +113,51 @@ function buildGitHubCommitUrl(sha) {
 
   repoPath = repoPath.replace(/\.git$/i, '').replace(/\/+$/, '');
   if (!host || !repoPath.includes('/')) return null;
-  return 'https://' + host + '/' + repoPath + '/commit/' + encodeURIComponent(sha);
+  return {
+    baseUrl: 'https://' + host + '/' + repoPath,
+    remoteName: remote.name || 'origin',
+  };
+}
+
+function encodeGitHubPath(path) {
+  return String(path || '')
+    .replace(/^\/+/, '')
+    .split('/')
+    .filter(Boolean)
+    .map(encodeURIComponent)
+    .join('/');
+}
+
+function buildGitHubCommitUrl(sha, remotes) {
+  if (!sha) return null;
+  const info = getGitHubRemoteInfo(remotes);
+  if (!info) return null;
+  return info.baseUrl + '/commit/' + encodeURIComponent(sha);
+}
+
+function buildGitHubBranchUrl(branchName, remotes) {
+  if (!branchName) return null;
+  const info = getGitHubRemoteInfo(remotes);
+  if (!info) return null;
+  let name = String(branchName).trim();
+  const prefix = info.remoteName + '/';
+  if (name.startsWith(prefix)) {
+    name = name.slice(prefix.length);
+  }
+  const encoded = encodeGitHubPath(name);
+  if (!encoded) return null;
+  return info.baseUrl + '/tree/' + encoded;
+}
+
+function buildGitHubFileUrl(filePath, ref, remotes) {
+  const encodedPath = encodeGitHubPath(filePath);
+  if (!encodedPath) return null;
+  const info = getGitHubRemoteInfo(remotes);
+  if (!info) return null;
+  const targetRef = ref || (gitState.branches && gitState.branches.current) || 'HEAD';
+  const encodedRef = encodeGitHubPath(targetRef);
+  if (!encodedRef) return null;
+  return info.baseUrl + '/blob/' + encodedRef + '/' + encodedPath;
 }
 
 async function copyTextToClipboard(text) {
@@ -234,9 +280,18 @@ function openFileInEditor(app, filePath) {
 function openFilePathContextMenu(x, y, rawPath) {
   const rel = String(rawPath || '').split(' → ').pop();
   const abs = joinRepoPath(rel);
+  const githubUrl = buildGitHubFileUrl(rel);
   openSimpleContextMenu(x, y, rel, [
     { label: 'Open in VSRustium', onClick: () => openFileInEditor('vsrustium', abs) },
     { label: 'Open in VS Code', onClick: () => openFileInEditor('vscode', abs) },
+    {
+      label: 'Open in GitHub',
+      disabled: !githubUrl,
+      title: githubUrl ? 'Open ' + githubUrl + ' in browser' : 'No GitHub remote configured for this repository',
+      onClick: () => {
+        if (githubUrl) openUrlInBrowser(githubUrl);
+      },
+    },
     { sep: true },
     { label: 'Copy Absolute Path', onClick: () => copyWithToast(abs, 'Copied absolute path') },
     { label: 'Copy Relative Path', onClick: () => copyWithToast(rel, 'Copied relative path') },
@@ -500,4 +555,4 @@ function openCommitContextMenu(clientX, clientY) {
   menu.style.top = Math.max(pad, top) + 'px';
 }
 
-export { closeCommitContextMenu, copyWithToast, getSelectedCommitsChronological, joinRepoPath, openFilePathContextMenu, openSimpleContextMenu, refreshGitBranches, renderCommitRows };
+export { buildGitHubBranchUrl, buildGitHubCommitUrl, buildGitHubFileUrl, closeCommitContextMenu, copyWithToast, getSelectedCommitsChronological, joinRepoPath, openFilePathContextMenu, openSimpleContextMenu, refreshGitBranches, renderCommitRows };

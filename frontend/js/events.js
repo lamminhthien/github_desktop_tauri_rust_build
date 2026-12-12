@@ -6,7 +6,7 @@ import { applyAppState, handleAddLocalRepo, renderRail, syncActiveRepoView } fro
 import { closeRepositoryModal, openRepositoryModal, repositoryUI, withLoading } from './repository.js';
 import { closeAccountsModal, openAccountsModal, renderAccountsList, stopOauthPolling } from './accounts.js';
 import { closeCloneModal, loadCloneGithubRepos, openCloneModal, renderCloneGithubRepoList, setCloneMode } from './clone.js';
-import { closeCommitContextMenu, copyWithToast, getSelectedCommitsChronological, openFilePathContextMenu, openSimpleContextMenu, refreshGitBranches, renderCommitRows } from './branches-commits.js';
+import { buildGitHubBranchUrl, closeCommitContextMenu, copyWithToast, getSelectedCommitsChronological, openFilePathContextMenu, openSimpleContextMenu, refreshGitBranches, renderCommitRows } from './branches-commits.js';
 import { closeHistoryActionModal, refreshGitCommits, runRevertAction } from './history-actions.js';
 import { closeCherryPickModal, confirmCherryPickModal, openCherryPickModal, renderCherryPickBranchList } from './cherry-pick.js';
 import { closeConflictModal, countConflictMarkerLines, refreshConflictModal, renderConflictFilesList, renderConflictHunks, resolveConflictStrategy } from './conflicts.js';
@@ -226,8 +226,17 @@ el.branchSelect.oncontextmenu = (e) => {
   const name = el.branchSelect.value;
   const data = gitState.branches || {};
   const isLocal = (data.local || []).some((b) => b.name === name);
+  const githubUrl = buildGitHubBranchUrl(name);
   openSimpleContextMenu(e.clientX, e.clientY, name, [
     { label: 'Copy Branch Name', onClick: () => copyWithToast(name, 'Copied branch name') },
+    {
+      label: 'Open on GitHub',
+      disabled: !githubUrl,
+      title: githubUrl ? 'Open ' + githubUrl + ' in browser' : 'No GitHub remote configured for this repository',
+      onClick: () => {
+        if (githubUrl) openUrlInBrowser(githubUrl);
+      },
+    },
     { sep: true },
     {
       label: 'Delete Local Branch…',
