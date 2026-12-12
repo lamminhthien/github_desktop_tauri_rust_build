@@ -2088,6 +2088,87 @@ pub fn add_or_update_saved_repo(
     Ok(saved)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoSettings {
+    pub remote_url: String,
+    pub gitignore: String,
+    pub git_user_name: String,
+    pub git_user_email: String,
+}
+
+fn read_git_config_local(repo_path: &str, key: &str) -> String {
+    run_git(repo_path, &["config", "--local", "--get", key], None)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+fn write_git_config_local(repo_path: &str, key: &str, value: &str) -> Result<(), String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        let _ = run_git(repo_path, &["config", "--local", "--unset", key], None);
+        Ok(())
+    } else {
+        run_git(repo_path, &["config", "--local", key, trimmed], None)?;
+        Ok(())
+    }
+}
+
+pub fn get_repo_settings(repo_path: &str) -> Result<RepoSettings, String> {
+    let remote_url = run_git(repo_path, &["remote", "get-url", "origin"], None)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+
+    let gitignore_path = Path::new(repo_path).join(".gitignore");
+    let gitignore = if gitignore_path.exists() {
+        fs::read_to_string(&gitignore_path)
+            .map_err(|e| format!("Failed to read .gitignore: {}", e))?
+    } else {
+        String::new()
+    };
+
+    let git_user_name = read_git_config_local(repo_path, "user.name");
+    let git_user_email = read_git_config_local(repo_path, "user.email");
+
+    Ok(RepoSettings {
+        remote_url,
+        gitignore,
+        git_user_name,
+        git_user_email,
+    })
+}
+
+pub fn save_repo_settings(
+    repo_path: &str,
+    remote_url: &str,
+    gitignore: &str,
+    git_user_name: &str,
+    git_user_email: &str,
+) -> Result<(), String> {
+    let trimmed_url = remote_url.trim();
+    let has_origin = run_git(repo_path, &["remote", "get-url", "origin"], None).is_ok();
+    if trimmed_url.is_empty() {
+        if has_origin {
+            run_git(repo_path, &["remote", "remove", "origin"], None)?;
+        }
+    } else if has_origin {
+        run_git(repo_path, &["remote", "set-url", "origin", trimmed_url], None)?;
+    } else {
+        run_git(repo_path, &["remote", "add", "origin", trimmed_url], None)?;
+    }
+
+    let gitignore_path = Path::new(repo_path).join(".gitignore");
+    if !gitignore.is_empty() || gitignore_path.exists() {
+        fs::write(&gitignore_path, gitignore)
+            .map_err(|e| format!("Failed to write .gitignore: {}", e))?;
+    }
+
+    write_git_config_local(repo_path, "user.name", git_user_name)?;
+    write_git_config_local(repo_path, "user.email", git_user_email)?;
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
