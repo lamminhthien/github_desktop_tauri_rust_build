@@ -86,6 +86,7 @@
             <span id="gitRepoPath" class="git-repo-path"></span>
             <select id="gitBranchSelect" class="git-select" title="Switch branch"></select>
             <button id="gitNewBranchBtn" class="git-btn" title="Create new branch">＋ Branch</button>
+            <button id="gitRenameBranchBtn" class="git-btn" title="Rename current branch">✏️ Rename</button>
             <button id="gitDeleteBranchBtn" class="git-btn git-btn-danger" title="Delete current branch">🗑 Delete Branch</button>
             <button id="gitRebaseOpenBtn" class="git-btn" title="Rebase current branch">🔀 Rebase</button>
             <button id="gitPrOpenBtn" class="git-btn" title="View pull requests, comments, CI status and merge">🔃 Pull Requests</button>
@@ -481,6 +482,27 @@
         <div class="ghd-footer-right">
           <button id="gitHistActionCancelBtn" class="ghd-btn">Cancel</button>
           <button id="gitHistActionConfirmBtn" class="ghd-btn ghd-btn-primary">Confirm</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rename Branch Modal -->
+  <div id="gitRenameBranchModal" class="ghd-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="gitRenameBranchTitle">
+    <div class="ghd-dialog">
+      <div class="ghd-dialog-header">
+        <div id="gitRenameBranchTitle" class="ghd-dialog-title">✏️ Rename Branch</div>
+        <button id="gitRenameBranchCloseBtn" class="ghd-dialog-close" title="Close">✕</button>
+      </div>
+      <div class="ghd-dialog-body">
+        <div id="gitRenameBranchMessage" style="font-size:12.5px;color:var(--text-secondary)"></div>
+        <input id="gitRenameBranchInput" class="ghd-input" type="text" placeholder="New branch name" autocomplete="off" spellcheck="false" />
+        <div id="gitRenameBranchError" style="display:none;font-size:12px;color:var(--danger-fg,#f85149);background:var(--danger-subtle);border:1px solid var(--danger-muted);border-radius:6px;padding:8px 10px"></div>
+      </div>
+      <div class="ghd-dialog-footer">
+        <div class="ghd-footer-right">
+          <button id="gitRenameBranchCancelBtn" class="ghd-btn">Cancel</button>
+          <button id="gitRenameBranchConfirmBtn" class="ghd-btn ghd-btn-primary">Rename Branch</button>
         </div>
       </div>
     </div>

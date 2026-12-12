@@ -282,6 +282,84 @@ function getFallbackBranchName(excludeBranch) {
   return localNames[0] || '';
 }
 
+function closeRenameBranchModal() {
+  el.renameBranchModal.classList.remove('open');
+  el.renameBranchConfirmBtn.disabled = false;
+  el.renameBranchConfirmBtn.textContent = 'Rename Branch';
+}
+
+let renameBranchTarget = '';
+
+function openRenameBranchModal(targetName) {
+  const activeBranch = (gitState.branches && gitState.branches.current) || '';
+  const currentBranch = typeof targetName === 'string' && targetName ? targetName : activeBranch;
+  renameBranchTarget = currentBranch;
+  if (!currentBranch) {
+    showToast('No active branch selected to rename');
+    return;
+  }
+
+  el.branchPanel.classList.remove('visible');
+  el.rebasePanel.classList.remove('visible');
+  el.renameBranchMessage.innerHTML =
+    'Rename local branch <strong>' + escapeHtml(currentBranch) + '</strong> to:';
+  el.renameBranchInput.value = currentBranch;
+  el.renameBranchError.style.display = 'none';
+  el.renameBranchError.textContent = '';
+  el.renameBranchConfirmBtn.disabled = false;
+  el.renameBranchConfirmBtn.textContent = 'Rename Branch';
+  el.renameBranchModal.classList.add('open');
+  setTimeout(() => {
+    el.renameBranchInput.focus();
+    el.renameBranchInput.select();
+  }, 0);
+}
+
+el.renameBranchBtn.onclick = () => openRenameBranchModal();
+el.renameBranchCloseBtn.onclick = closeRenameBranchModal;
+el.renameBranchCancelBtn.onclick = closeRenameBranchModal;
+el.renameBranchModal.onclick = (e) => {
+  if (e.target === el.renameBranchModal) closeRenameBranchModal();
+};
+el.renameBranchInput.onkeydown = (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    el.renameBranchConfirmBtn.click();
+  }
+};
+el.renameBranchConfirmBtn.onclick = () => withLoading(el.renameBranchConfirmBtn, async () => {
+  const oldName = renameBranchTarget;
+  const newName = el.renameBranchInput.value.trim();
+  if (!oldName) return;
+  if (!newName) {
+    el.renameBranchError.textContent = 'Please enter a new branch name.';
+    el.renameBranchError.style.display = 'block';
+    return;
+  }
+  if (newName === oldName) {
+    closeRenameBranchModal();
+    return;
+  }
+  el.renameBranchConfirmBtn.disabled = true;
+  el.renameBranchConfirmBtn.textContent = 'Renaming…';
+  el.renameBranchError.style.display = 'none';
+  try {
+    const renamed = await invoke('git_rename_branch', {
+      repoPath: gitState.repoRoot,
+      oldName,
+      newName,
+    });
+    closeRenameBranchModal();
+    await refreshAllGit();
+    showToast('Renamed branch "' + oldName + '" to "' + renamed + '"');
+  } catch (err) {
+    el.renameBranchConfirmBtn.disabled = false;
+    el.renameBranchConfirmBtn.textContent = 'Rename Branch';
+    el.renameBranchError.textContent = parseRustError(err).message;
+    el.renameBranchError.style.display = 'block';
+  }
+});
+
 function closeDeleteBranchModal() {
   el.deleteBranchModal.classList.remove('open');
   el.deleteBranchConfirmBtn.disabled = false;
@@ -663,6 +741,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     if (prUI.modal.classList.contains('open')) closePrModal();
     else if (el.commitContextMenu.classList.contains('open')) closeCommitContextMenu();
+    else if (el.renameBranchModal.classList.contains('open')) closeRenameBranchModal();
     else if (el.deleteBranchModal.classList.contains('open')) closeDeleteBranchModal();
     else if (gitState.historyActionModal.open) closeHistoryActionModal();
     else if (gitState.cpModal.open) closeCherryPickModal();

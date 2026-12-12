@@ -430,6 +430,17 @@ async fn git_delete_branch(
 }
 
 #[tauri::command]
+async fn git_rename_branch(
+    repo_path: String,
+    old_name: String,
+    new_name: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || git::rename_branch(Path::new(&repo_path), &old_name, &new_name))
+        .await
+        .map_err(|e| format!("Task error: {e}"))?
+}
+
+#[tauri::command]
 async fn git_commits(
     repo_path: String,
     branch: String,
@@ -798,6 +809,7 @@ pub fn run() {
             git_create_branch,
             git_switch_branch,
             git_delete_branch,
+            git_rename_branch,
             git_commits,
             git_commit_diff,
             git_commit,

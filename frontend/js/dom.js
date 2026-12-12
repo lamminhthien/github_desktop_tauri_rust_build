@@ -18,6 +18,7 @@ const el = {
   repoPath: document.getElementById('gitRepoPath'),
   branchSelect: document.getElementById('gitBranchSelect'),
   newBranchBtn: document.getElementById('gitNewBranchBtn'),
+  renameBranchBtn: document.getElementById('gitRenameBranchBtn'),
   deleteBranchBtn: document.getElementById('gitDeleteBranchBtn'),
   rebaseOpenBtn: document.getElementById('gitRebaseOpenBtn'),
   fetchBtn: document.getElementById('gitFetchBtn'),
@@ -160,6 +161,13 @@ const el = {
   histActionConfirmBtn: document.getElementById('gitHistActionConfirmBtn'),
 
   // Delete branch warning modal
+  renameBranchModal: document.getElementById('gitRenameBranchModal'),
+  renameBranchCloseBtn: document.getElementById('gitRenameBranchCloseBtn'),
+  renameBranchCancelBtn: document.getElementById('gitRenameBranchCancelBtn'),
+  renameBranchConfirmBtn: document.getElementById('gitRenameBranchConfirmBtn'),
+  renameBranchMessage: document.getElementById('gitRenameBranchMessage'),
+  renameBranchInput: document.getElementById('gitRenameBranchInput'),
+  renameBranchError: document.getElementById('gitRenameBranchError'),
   deleteBranchModal: document.getElementById('gitDeleteBranchModal'),
   deleteBranchCloseBtn: document.getElementById('gitDeleteBranchCloseBtn'),
   deleteBranchCancelBtn: document.getElementById('gitDeleteBranchCancelBtn'),

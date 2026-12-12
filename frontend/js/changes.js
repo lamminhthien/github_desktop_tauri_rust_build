@@ -5,7 +5,7 @@ import { applyAppState } from './rail.js';
 import { hasOrigin } from './repository.js';
 import { openAccountsModal } from './accounts.js';
 import { renderUnifiedDiff } from './diff.js';
-import { copyWithToast, joinRepoPath, openSimpleContextMenu } from './branches-commits.js';
+import { openFilePathContextMenu } from './branches-commits.js';
 import { runRevertAction } from './history-actions.js';
 import { openConflictModal } from './conflicts.js';
 import { refreshGitStatus, runCherryPickAction, runRebaseAction } from './stashes-sync.js';
@@ -231,11 +231,7 @@ function renderChangesList(status) {
       row.oncontextmenu = (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const abs = joinRepoPath(item.path);
-        openSimpleContextMenu(e.clientX, e.clientY, item.path, [
-          { label: 'Copy Absolute Path', onClick: () => copyWithToast(abs, 'Copied absolute path') },
-          { label: 'Copy Relative Path', onClick: () => copyWithToast(item.path, 'Copied relative path') },
-        ]);
+        openFilePathContextMenu(e.clientX, e.clientY, item.path);
       };
       list.appendChild(row);
     });

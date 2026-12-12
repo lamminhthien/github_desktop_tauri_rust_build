@@ -702,6 +702,38 @@ pub fn delete_branch(
     })
 }
 
+pub fn rename_branch(
+    repo_root: &Path,
+    old_name: &str,
+    new_name: &str,
+) -> Result<String, String> {
+    let old_clean = old_name.trim();
+    let new_clean = new_name.trim();
+    if old_clean.is_empty() {
+        return Err("Missing current branch name.".to_string());
+    }
+    if new_clean.is_empty() {
+        return Err("Missing new branch name.".to_string());
+    }
+    if old_clean == new_clean {
+        return Err("New branch name must be different from the current name.".to_string());
+    }
+    if !local_branch_exists(repo_root, old_clean) {
+        return Err(format!("Branch \"{old_clean}\" does not exist locally."));
+    }
+    if local_branch_exists(repo_root, new_clean) {
+        return Err(format!("Branch \"{new_clean}\" already exists."));
+    }
+
+    run_git(
+        &["branch", "-m", old_clean, new_clean],
+        repo_root,
+        &GitRunOptions::default(),
+    )?;
+
+    Ok(new_clean.to_string())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitInfo {

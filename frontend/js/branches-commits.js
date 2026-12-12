@@ -1,4 +1,4 @@
-import { escapeHtml, invoke, openUrlInBrowser, showToast } from './utils.js';
+import { escapeHtml, invoke, openUrlInBrowser, parseRustError, showToast } from './utils.js';
 import { gitState } from './state.js';
 import { el } from './dom.js';
 import { handleCheckoutCommit, handleCommitRowClick, handleRevertSelectedCommits, handleUndoCommit, openAmendCommitModal, openCreateBranchFromCommitModal, openCreateTagModal, openResetToCommitModal, openSquashSelectedModal, selectCommit } from './history-actions.js';
@@ -36,6 +36,11 @@ async function refreshGitBranches() {
   populate(el.historyBranchSelect, true, data.current);
 
   const localCount = (data.local || []).length;
+  el.renameBranchBtn.disabled = !data.current;
+  el.renameBranchBtn.title = data.current
+    ? 'Rename current branch "' + data.current + '"'
+    : 'Cannot rename branch while in detached HEAD state';
+
   const canDelete = Boolean(data.current) && localCount > 1;
   el.deleteBranchBtn.disabled = !canDelete;
   if (!data.current) {
@@ -222,10 +227,18 @@ function handleCommitRowContextMenu(commit, idx, e) {
   openCommitContextMenu(e.clientX, e.clientY);
 }
 
+function openFileInEditor(app, filePath) {
+  invoke('open_external', { app, repoPath: filePath }).catch((e) => showToast(parseRustError(e).message));
+}
+
 function openFilePathContextMenu(x, y, rawPath) {
   const rel = String(rawPath || '').split(' → ').pop();
+  const abs = joinRepoPath(rel);
   openSimpleContextMenu(x, y, rel, [
-    { label: 'Copy Absolute Path', onClick: () => copyWithToast(joinRepoPath(rel), 'Copied absolute path') },
+    { label: 'Open in VSRustium', onClick: () => openFileInEditor('vsrustium', abs) },
+    { label: 'Open in VS Code', onClick: () => openFileInEditor('vscode', abs) },
+    { sep: true },
+    { label: 'Copy Absolute Path', onClick: () => copyWithToast(abs, 'Copied absolute path') },
     { label: 'Copy Relative Path', onClick: () => copyWithToast(rel, 'Copied relative path') },
   ]);
 }
